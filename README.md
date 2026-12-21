@@ -1,6 +1,6 @@
 # YopsToJmehel Desktop
 
-Клиент для Windows x64, Rust и Tauri 2. В разделе **Releases** скачай EXE без суффикса `-setup` для запуска без установки. Для обычной установки выбери файл с окончанием `-setup.exe`. Для запуска нужен Microsoft Edge WebView2 Runtime. Если его нет, установщику потребуется подключение к интернету.
+Епстужмехел.
 
 ## Вход и звонок
 
@@ -23,11 +23,4 @@ npm.cmd run build -- --bundles nsis -- --locked
 ```
 
 Готовый клиент MSVC появится в `src-tauri/target/release/yopstojmehel.exe`. При сборке MSVC загрузчик WebView2 встроен. Для локальной сборки GNU 0.4.0 используется обёртка из `portable/Portable.cs`, которая извлекает клиент и загрузчик в `%LOCALAPPDATA%\YopsToJmehel\Portable`. Установщик появится в `src-tauri/target/release/bundle/nsis/`. Локальные HTML, CSS и JS лежат в `ui/`. Сетевые запросы и WebSocket обслуживает `src-tauri/src/network.rs`. Медиа передаются через WebRTC и действующий SFU. Настройки сервера и ключи SFU управляются отдельно на сервере.
-
-## Выпуск на GitHub
-
-Загрузи содержимое этой папки в корень репозитория, включая `.github/workflows/windows.yml`, `Cargo.lock` внутри `src-tauri` и `package-lock.json`. Проверь, что GitHub Actions включён. Для пробной сборки выбери **Actions → Windows builds → Run workflow**. Готовый файл доступен в артефактах запуска.
-
-Для выпуска укажи одну версию в package.json, package-lock.json, src-tauri/Cargo.toml, src-tauri/Cargo.lock и src-tauri/tauri.conf.json. Создай и отправь тег, например `v0.4.0`. После сборки проверь черновик в **Releases** и нажми **Publish release**. Обновления устанавливаются вручную. Исходники клиента содержат публичные адреса сервера и изображение сообщества. При публикации открытого репозитория эти файлы станут общедоступны.
-
 
