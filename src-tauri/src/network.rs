@@ -1,0 +1,224 @@
+use base64::{engine::general_purpose::STANDARD, Engine};
+use futures_util::{SinkExt, StreamExt};
+use reqwest::{header, Client};
+use serde_json::{json, Value};
+use std::{
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex,
+    },
+    time::Duration,
+};
+use tauri::{ipc::Channel, State};
+use tokio::{sync::mpsc, time::timeout};
+use tokio_tungstenite::{
+    connect_async,
+    tungstenite::{client::IntoClientRequest, Message},
+};
+
+const HOSTS: [&str; 2] = [
+    "yopstojmehel.yopstojmehel.workers.dev",
+    "yopstojmehel.pages.dev",
+];
+const OFFLINE: &str = "Нет связи с сервером. Проверь подключение.";
+type Pipe = (u32, mpsc::Sender<String>);
+
+pub struct Network {
+    client: Client,
+    host: AtomicUsize,
+    token: Mutex<String>,
+    socket: Mutex<Option<Pipe>>,
+}
+
+fn vault() -> keyring::Result<keyring::Entry> {
+    keyring::Entry::new("YopsToJmehel", "session")
+}
+
+impl Network {
+    pub fn new() -> Self {
+        let token = vault().and_then(|v| v.get_password()).unwrap_or_default();
+        Self {
+            client: Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(Duration::from_secs(14))
+                .build()
+                .expect("TLS"),
+            host: AtomicUsize::new(0),
+            token: Mutex::new(token),
+            socket: Mutex::new(None),
+        }
+    }
+    fn cookie(&self) -> String {
+        format!("yj={}", self.token.lock().unwrap())
+    }
+    pub async fn image(&self, path: &str) -> Option<(String, Vec<u8>)> {
+        let id = path.strip_prefix("/api/img/")?;
+        if id.len() > 90 || !id.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-') {
+            return None;
+        }
+        let url = format!(
+            "https://{}{}",
+            HOSTS[self.host.load(Ordering::Relaxed)],
+            path
+        );
+        let res = self
+            .client
+            .get(url)
+            .header(header::COOKIE, self.cookie())
+            .send()
+            .await
+            .ok()?;
+        let mime = res
+            .headers()
+            .get(header::CONTENT_TYPE)?
+            .to_str()
+            .ok()?
+            .to_string();
+        if !matches!(
+            mime.as_str(),
+            "image/png" | "image/jpeg" | "image/gif" | "image/webp"
+        ) {
+            return None;
+        }
+        Some((mime, res.bytes().await.ok()?.to_vec()))
+    }
+}
+
+#[tauri::command]
+pub async fn api(
+    net: State<'_, Arc<Network>>,
+    path: String,
+    data: Value,
+    preferred: Option<usize>,
+) -> Result<Value, String> {
+    let read = path == "me";
+    if !matches!(
+        path.as_str(),
+        "me" | "auth" | "profile" | "upload" | "logout"
+    ) {
+        return Err("Недоступный запрос".into());
+    }
+    let first = preferred
+        .filter(|i| *i < 2)
+        .unwrap_or_else(|| net.host.load(Ordering::Relaxed));
+    for idx in [first, 1 - first]
+        .into_iter()
+        .take(if read { 2 } else { 1 })
+    {
+        let origin = format!("https://{}", HOSTS[idx]);
+        let url = format!("{}/api/{}", origin, path);
+        let req = if read {
+            net.client.get(url).timeout(Duration::from_secs(7))
+        } else if path == "upload" {
+            let bytes = STANDARD
+                .decode(data["bytes"].as_str().unwrap_or(""))
+                .map_err(|_| "Ошибка файла")?;
+            net.client
+                .post(url)
+                .header(header::CONTENT_TYPE, data["mime"].as_str().unwrap_or(""))
+                .body(bytes)
+        } else {
+            net.client.post(url).json(&data)
+        };
+        let res = match req
+            .header(header::ORIGIN, &origin)
+            .header(header::COOKIE, net.cookie())
+            .send()
+            .await
+        {
+            Ok(r) => r,
+            Err(_) => continue,
+        };
+        let ok = res.status().is_success();
+        let token = res
+            .headers()
+            .get(header::SET_COOKIE)
+            .and_then(|s| s.to_str().ok())
+            .and_then(|s| s.strip_prefix("yj="))
+            .and_then(|s| s.split(';').next())
+            .map(str::to_string);
+        let mut result = match res.json::<Value>().await {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+        if read && (!ok || !result["mode"].is_string()) {
+            continue;
+        }
+        if !ok {
+            return Err(result["error"].as_str().unwrap_or("Ошибка сервера").into());
+        }
+        if path == "auth" {
+            let value = token
+                .filter(|s| !s.is_empty())
+                .ok_or("Сервер не подтвердил вход")?;
+            vault()
+                .and_then(|v| v.set_password(&value))
+                .map_err(|_| "Не удалось сохранить сеанс Windows")?;
+            *net.token.lock().unwrap() = value;
+        } else if path == "logout" {
+            net.token.lock().unwrap().clear();
+            let _ = vault().and_then(|v| v.delete_credential());
+        }
+        if read {
+            net.host.store(idx, Ordering::Relaxed);
+            result["origin"] = json!(origin);
+            result["route"] = json!(idx);
+        }
+        return Ok(result);
+    }
+    Err(OFFLINE.into())
+}
+
+#[tauri::command]
+pub fn send_frame(net: State<'_, Arc<Network>>, id: u32, body: String) -> Result<(), String> {
+    let lock = net.socket.lock().unwrap();
+    let (_, tx) = lock.as_ref().filter(|(n, _)| *n == id).ok_or(OFFLINE)?;
+    tx.try_send(body).map_err(|_| OFFLINE.to_string())
+}
+
+#[tauri::command]
+pub fn disconnect(net: State<'_, Arc<Network>>, id: u32) {
+    let mut pipe = net.socket.lock().unwrap();
+    if pipe.as_ref().is_some_and(|(n, _)| *n == id) {
+        *pipe = None;
+    }
+}
+
+#[tauri::command]
+pub async fn socket(
+    net: State<'_, Arc<Network>>,
+    id: u32,
+    events: Channel<Value>,
+) -> Result<(), String> {
+    let host = HOSTS[net.host.load(Ordering::Relaxed)];
+    let mut request = format!("wss://{}/api/ws", host)
+        .into_client_request()
+        .map_err(|_| OFFLINE)?;
+    request
+        .headers_mut()
+        .insert("Origin", format!("https://{}", host).parse().unwrap());
+    request
+        .headers_mut()
+        .insert("Cookie", net.cookie().parse().map_err(|_| OFFLINE)?);
+    let (tx, mut rx) = mpsc::channel::<String>(256);
+    *net.socket.lock().unwrap() = Some((id, tx));
+    let connection = timeout(Duration::from_secs(11), connect_async(request)).await;
+    if let Ok(Ok((mut ws, _))) = connection {
+        loop {
+            tokio::select! {
+                packet=rx.recv()=>match packet {
+                    Some(text)=>if ws.send(Message::Text(text.into())).await.is_err(){break},
+                    None=>{let _=ws.close(None).await;break},
+                },
+                frame=ws.next()=>match frame {
+                    Some(Ok(Message::Text(t)))=>if events.send(json!({"data":t.as_str()})).is_err(){break},
+                    Some(Ok(Message::Close(Some(c))))=>{let _=events.send(json!({"code":u16::from(c.code),"reason":c.reason.as_str()}));break},
+                    Some(Ok(Message::Close(None)))|None|Some(Err(_))=>break,
+                    _=>{}
+                }
+            }
+        }
+    }
+    disconnect(net, id);
+    Ok(())
+}

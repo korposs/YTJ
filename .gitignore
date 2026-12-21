@@ -1,0 +1,13 @@
+node_modules/
+src-tauri/target/
+src-tauri/gen/
+target/
+*.log
+*.key
+*.pem
+.env*
+*.pfx
+*.sig
+.wrangler/
+.dev.vars*
+

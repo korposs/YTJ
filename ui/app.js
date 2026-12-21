@@ -1,0 +1,966 @@
+const $ = (s) => document.querySelector(s),
+  esc = (s) => String(s ?? '').replace(/[<>"'&]/g, (c) => '&#' + c.charCodeAt(0) + ';')
+const I = (k, w = 20) =>
+  `<svg aria-hidden="true" width="${w}" height="${w}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">${paths[k] || ''}</svg>`
+const btn = (a, k, title, id = '', c = '') =>
+  `<button type="button" class="icon ${c}" data-do="${a}" data-id="${id}" title="${esc(title)}" aria-label="${esc(title)}">${I(k)}</button>`
+const act = (a, label, k, id = '', c = 'row') =>
+  `<button type="button" class="${c}" data-do="${a}" data-id="${id}">${k ? I(k, 18) : ''}${esc(label)}</button>`
+const iconSmile = 'face-slightly-smiling-plus',
+  logo = 'server.png'
+document.querySelectorAll('[data-i]').forEach((x) => (x.outerHTML = I(x.dataset.i)))
+let me,
+  myLogin = '',
+  mode,
+  ws,
+  members = [],
+  channels = [],
+  roles = [],
+  current = '',
+  historyMap = {},
+  ping,
+  reply,
+  image = '',
+  query = '',
+  pins = false,
+  fold = {},
+  connected = false,
+  retry,
+  attempts = 0,
+  otherVoice = '',
+  previousVoice = '',
+  paused = false,
+  unread = {},
+  full = {},
+  timer
+const person = (id) => members.find((u) => u.id === id),
+  my = () => person(me),
+  channel = (id) => channels.find((c) => c.id === id),
+  role = (u) => roles.find((r) => r.id === u.role) || {},
+  admin = (u = my()) => u.role === 'owner' || role(u).mod
+const modal = $('#modal'),
+  msg = $('#msg'),
+  log = $('#scroll'),
+  emojis = ['💜', '🔥', '👍', '😂', '❤️', '👀', '🎮', '😎']
+function toast(t) {
+  clearTimeout(timer)
+  $('#toast').textContent = t
+  $('#toast').hidden = false
+  timer = setTimeout(() => ($('#toast').hidden = true), 4100)
+}
+function box(title, inner, submit, button = 'Сохранить') {
+  modal.innerHTML = `<form id="form"><h2>${esc(title)}${btn('close', 'x', 'Закрыть')}</h2>${inner}${submit ? `<button class="primary" type="submit">${button}</button>` : ''}</form>`
+  if (!modal.open) modal.showModal()
+  $('#form').onsubmit = async (e) => {
+    e.preventDefault()
+    if (!submit) return
+    try {
+      const fields = Object.fromEntries(new FormData(e.target))
+      if ((await submit(fields)) !== false && e.target === $('#form')) modal.close()
+    } catch (e) {
+      toast(e.message)
+    }
+  }
+}
+const field = (label, name, value = '', more = '') =>
+  `<label>${label}<input name="${name}" value="${esc(value)}" ${more}></label>`
+const sel = (label, name, options, selected) =>
+  `<label>${label}<select name="${name}">${options.map((o) => `<option value="${esc(o.id)}" ${o.id === selected ? 'selected' : ''}>${esc(o.name)}</option>`).join('')}</select></label>`
+const nickField = (name = '') =>
+  field(
+    'Ник на сервере',
+    'nickname',
+    name,
+    'required maxlength="64" autocomplete="nickname" placeholder="Например, Лунный кот 🌙" aria-describedby="nickHelp"',
+  ) + '<small id="nickHelp">Его видят друзья. До 32 символов, можно с пробелами и эмодзи.</small>'
+function avatar(u, size = 38, status = false) {
+  const color = u.color || '#cfa3ff'
+  return `<span class="avatar" data-user="${u.id}" style="width:${size}px;height:${size}px;background:linear-gradient(135deg,${color},#443069);font-size:${size * 0.44}px">${u.avatar ? `<img src="${esc(desktop.image(u.avatar))}" alt="">` : esc([...u.name][0].toUpperCase())}${status ? `<b class="dot ${u.online ? 'on' : ''}"></b>` : ''}</span>`
+}
+const crown = (u) =>
+  u.role === 'owner' ? `<span class="gold" title="Владелец">${I('crown', 15)}</span>` : ''
+const live = (u) => (u.live ? '<small class="live">ЭФИР</small>' : '')
+function drawNav() {
+  const saved = $('#nav').scrollTop
+  $('#nav').innerHTML =
+    `${admin() ? act('invite', 'Пригласить друзей', 'user-round-plus', '', 'invite') : ''}` +
+    ['text', 'voice']
+      .map((type) => {
+        const list = channels.filter((c) => c.type === type)
+        return (
+          `<div class="section"><button data-do="fold" data-id="${type}">${I(fold[type] ? 'chevron-right' : 'chevron-down', 15)}${type === 'text' ? 'Текстовые каналы' : 'Голосовые каналы'}</button>${admin() ? btn('channel', 'plus', 'Создать канал', type) : ''}</div>` +
+          (fold[type]
+            ? ''
+            : list
+                .map((c) => {
+                  const group = members.filter((u) => u.voice === c.id)
+                  return (
+                    `<button data-do="${type}" data-id="${c.id}" class="chan ${c.id === current ? 'selected' : ''} ${my().voice === c.id ? 'joined' : ''}">${I(type === 'text' ? 'hash' : c.id === 'afk' ? 'moon' : 'volume-2')}<span>${esc(c.name)}</span>${c.role ? I('lock', 14) : ''}${group.length ? `<small>${group.length}</small>` : unread[c.id] ? '<b class="new"></b>' : ''}</button>` +
+                    group
+                      .map(
+                        (u) =>
+                          `<button class="speaker" data-do="member" data-id="${u.id}">${avatar(u, 23)}<span>${esc(u.name)}</span>${live(u)}${u.deaf ? I('headphone-off', 15) : u.mute ? I('mic-off', 15) : ''}</button>`,
+                      )
+                      .join('')
+                  )
+                })
+                .join(''))
+        )
+      })
+      .join('')
+  $('#nav').scrollTop = saved
+}
+function drawMembers() {
+  $('#right').innerHTML =
+    `<div class="membersTitle">Участники <small>${members.length}</small>${admin() ? btn('invite', 'user-plus', 'Пригласить') : ''}</div><div class="people">` +
+    [true, false]
+      .map((on) => {
+        const group = members.filter((u) => !!u.online === on)
+        return !group.length
+          ? ''
+          : `<div class="group">${on ? 'В сети' : 'Не в сети'} · ${group.length}</div>` +
+              group
+                .map(
+                  (u) =>
+                    `<button class="person ${on ? '' : 'offline'}" data-do="member" data-id="${u.id}">${avatar(u, 37, true)}<span><strong style="color:${u.color}">${esc(u.name)}${crown(u)}</strong>${u.status || u.voice ? `<small>${esc(u.status || channel(u.voice)?.name)}</small>` : ''}</span>${live(u)}</button>`,
+                )
+                .join('')
+      })
+      .join('') +
+    '</div>'
+}
+function drawControls() {
+  if (!my()) return
+  const u = my(),
+    { mute, deaf, room, live: sharing, ptt } = voice.info
+  $('#self').innerHTML =
+    `<button data-do="profile" class="selfuser">${avatar(u, 36, true)}<span><strong>${esc(u.name)}</strong><small>${mode === 'demo' ? 'Демо' : connected ? 'В сети' : 'Нет связи'}</small></span></button>${btn('mute', mute ? 'mic-off' : 'mic', mute ? 'Включить микрофон' : 'Выключить микрофон', '', mute ? 'red' : '')}${btn('deaf', deaf ? 'headphone-off' : 'headphones', deaf ? 'Включить звук' : 'Выключить звук', '', deaf ? 'red' : '')}${btn('prefs', 'settings', 'Настройки')}`
+  $('#call').innerHTML = room
+    ? `<div class="line"><strong class="green">${I('signal', 17)} ${esc(channel(room)?.name)}</strong><small id="ping" title="Задержка до сервера чата">${ping ? ping + ' мс' : ''}</small>${btn('leave', 'phone-off', 'Выйти', '', 'red')}</div>${ptt ? '<small>Удерживай V для разговора</small>' : ''}${room === 'afk' ? '' : act('share', sharing ? 'Завершить эфир' : 'Показать экран', sharing ? 'monitor-stop' : 'monitor-up', '', 'invite')}`
+    : ''
+  if (!room && connected && otherVoice) {
+    $('#call').innerHTML =
+      '<small>Голос в другой вкладке · ' +
+      esc(channel(otherVoice)?.name) +
+      '</small>' +
+      act('voice', 'Перенести сюда', 'headphones', otherVoice, 'invite')
+  } else if (!room && connected && channel(previousVoice) && !u.blocked) {
+    $('#call').innerHTML =
+      '<small>Звонок прервался</small>' +
+      act('voice', 'Вернуться в «' + channel(previousVoice).name + '»', 'headphones', previousVoice, 'invite')
+  }
+  if (room && room !== 'afk' && (mode === 'direct' || mode === 'sfu')) {
+    const indicator = document.createElement('small')
+    indicator.id = 'directStatus'
+    indicator.textContent = voice.status()
+    $('#call').firstElementChild.after(indicator)
+  }
+  if (room && room !== 'afk') {
+    const input = voice.input
+    const label = input.pending
+      ? 'Ожидаем разрешения…'
+      : !input.active
+        ? 'Настроить микрофон'
+        : input.blocked
+          ? 'Нет сигнала от устройства'
+          : mute
+            ? 'Микрофон выключен'
+            : input.label || 'Микрофон включён'
+    const row = document.createElement('button')
+    row.className = 'inputRow' + ((!input.active && !input.pending) || input.blocked ? ' red' : '')
+    row.dataset.do = 'input'
+    row.title = label
+    row.innerHTML = I(mute ? 'mic-off' : 'mic', 15) + '<span>' + esc(label) + '</span>' + I('settings-2', 15)
+    $('#call').lastElementChild.before(row)
+  }
+  if (!room || room === 'afk') {
+    const button = $('#self [data-do=mute]')
+    button.title = 'Проверить микрофон'
+    button.setAttribute('aria-label', button.title)
+  }
+  refreshMicDialog()
+}
+function topbar() {
+  const c = channel(current)
+  $('#top').innerHTML =
+    `${btn('menu', 'menu', 'Каналы', '', 'mobile')}<h1>${I('hash', 24)}${esc(c?.name)}</h1>${mode === 'demo' ? '<button class="badge" data-do="demo">Демо</button>' : ''}<div class="spacer"></div>${btn('pins', 'pin', 'Закреплённые', '', pins ? 'active' : '')}${btn('people', 'users', 'Участники')}<button class="find" data-do="search">${I('search', 17)}<span>Поиск</span></button>`
+}
+function drawChat(force = false) {
+  const end = log.scrollHeight - log.scrollTop - log.clientHeight < 110,
+    old = log.scrollTop
+  const list = historyMap[current] || [],
+    filtered = list.filter(
+      (m) => (!pins || m.pin) && (!query || m.body.toLowerCase().includes(query.toLowerCase())),
+    )
+  let last = ''
+  const dayLabel = (t) =>
+    new Date(t).toDateString() === new Date().toDateString()
+      ? 'Сегодня'
+      : new Date(t).toLocaleDateString('ru', { day: 'numeric', month: 'long' })
+  const empty = `<div class="empty"><div>${I('hash', 38)}</div><h2>${esc(channel(current)?.name)}</h2><p>Здесь пока тихо. Напиши первым!</p></div>`
+  $('#chat').innerHTML =
+    `${full[current] ? act('older', 'Показать предыдущие', 'chevron-up', '', 'older') : ''}${pins || query ? `<div class="filter">${pins ? 'Закреплённые' : 'Поиск «' + esc(query) + '»'} ${btn('reset', 'x', 'Сбросить')}</div>` : ''}` +
+    (filtered.length
+      ? filtered
+          .map((m) => {
+            const u = person(m.by),
+              day = dayLabel(m.at),
+              prev = list.find((x) => x.id === m.reply),
+              divider = last === day ? '' : `<div class="date">${day}</div>`
+            last = day
+            if (!u) return ''
+            return (
+              divider +
+              `<article id="m${m.id}"><button data-do="member" data-id="${u.id}">${avatar(u, 42)}</button><div class="body">
+ ${prev ? `<button class="quote" data-do="jump" data-id="${prev.id}">${I('reply', 14)} <b>${esc(person(prev.by)?.name)}</b> ${esc(prev.body.slice(0, 55) || 'Изображение')}</button>` : ''}
+ <div class="line"><button class="name" style="color:${u.color}" data-do="member" data-id="${u.id}">${esc(u.name)}</button>${crown(u)}<time>${new Date(m.at).toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' })}</time>${m.pin ? I('pin', 14) : ''}</div>
+ ${m.body ? `<div class="content">${esc(m.body)}</div>` : ''}${m.image ? `<button class="media" data-do="view" data-id="${m.id}"><img src="${esc(desktop.image(m.image))}" alt="Вложение"></button>` : ''}
+ <div class="reacts">${Object.entries(m.react)
+   .filter(([, v]) => v.length)
+   .map(
+     ([k, v]) =>
+       `<button data-do="reaction" data-id="${m.id}" data-key="${k}" class="${v.includes(me) ? 'mine' : ''}">${k} <span>${v.length}</span></button>`,
+   )
+   .join(
+     '',
+   )}${Object.values(m.react).some((v) => v.length) ? btn('react', iconSmile, 'Ещё реакция', m.id) : ''}</div>
+ </div><div class="msgbar">${btn('react', iconSmile, 'Реакция', m.id)}${btn('reply', 'reply', 'Ответить', m.id)}${admin() ? btn('pin', 'pin', 'Закрепить или открепить', m.id) : ''}${me === u.id || admin() ? btn('delete', 'trash', 'Удалить', m.id) : ''}</div></article>`
+            )
+          })
+          .join('')
+      : pins || query
+        ? '<p class="center">Ничего не найдено</p>'
+        : empty)
+  if (force || end) {
+    log.scrollTop = log.scrollHeight
+    for (const img of document.querySelectorAll('.media img'))
+      if (!img.complete) img.onload = () => (log.scrollTop = log.scrollHeight)
+  } else log.scrollTop = old
+  msg.placeholder = 'Написать в #' + (channel(current)?.name || '')
+}
+function draft() {
+  $('#draft').innerHTML =
+    reply || image
+      ? `${image ? `<img src="${esc(desktop.image(image))}">` : ''}${reply ? 'Ответ для ' + esc(person(reply.by)?.name) : ''}${btn('undraft', 'x', 'Сбросить')}`
+      : ''
+}
+function openChat(id) {
+  current = id
+  unread[id] = 0
+  query = ''
+  pins = false
+  reply = null
+  image = ''
+  draft()
+  msg.value = ''
+  topbar()
+  drawNav()
+  drawChat(true)
+  send({ type: 'history', ch: id })
+}
+function showVideo(stream, id) {
+  const stage = $('#stage')
+  stage.hidden = !stream
+  stage.innerHTML = ''
+  if (!stream) return
+  stage.innerHTML = `<div class="line">${I('monitor', 18)} ${esc(person(id)?.name)}<span class="live">ЭФИР</span><div class="spacer"></div>${btn('full', 'maximize', 'На весь экран')}${btn('hide', 'x', 'Свернуть')}</div><video autoplay playsinline muted></video>`
+  $('#stage video').srcObject = stream
+}
+function receive(d) {
+  if (d.type === 'state') {
+    if (me && d.me !== me) {
+      location.reload()
+      return
+    }
+    const first = !my(),
+      prior = my()?.voice
+    ;({ me, members, channels, roles } = d)
+    otherVoice = d.otherVoice || ''
+    if (my()?.voice || otherVoice || my()?.blocked) previousVoice = ''
+    $('#gate').hidden = true
+    $('#app').hidden = false
+    if (!channel(current)) openChat(channels.find((c) => c.type === 'text').id)
+    for (const id of Object.keys(historyMap)) if (!channel(id)) delete historyMap[id]
+    if (prior !== my().voice) modal.close()
+    voice.sync()
+    drawNav()
+    drawControls()
+    drawMembers()
+    topbar()
+    if (reply) draft()
+    if (!first) drawChat()
+  } else if (d.type === 'history') {
+    const old = log.scrollHeight
+    full[d.ch] = d.items.length === 80
+    historyMap[d.ch] = d.before ? [...d.items, ...historyMap[d.ch]] : d.items
+    if (d.ch === current) {
+      drawChat(!d.before)
+      if (d.before) log.scrollTop = log.scrollHeight - old
+    }
+  } else if (d.type === 'message') {
+    const list = (historyMap[d.ch] ??= []),
+      idx = list.findIndex((m) => m.id === d.m.id)
+    if (idx < 0) list.push(d.m)
+    else list[idx] = d.m
+    if (d.ch === current) drawChat(idx < 0 && d.m.by === me)
+    else if (idx < 0) {
+      unread[d.ch] = 1
+      drawNav()
+    }
+  } else if (d.type === 'deleted') {
+    historyMap[d.ch] = (historyMap[d.ch] || []).filter((m) => m.id !== d.id)
+    drawChat()
+  } else if (d.type === 'invite')
+    box(
+      'Приглашение',
+      `<p>Для одного друга. Ссылка действует 48 часов.</p>${field('Ссылка', 'url', desktop.origin + '/#invite=' + d.code, 'readonly')}${act('copy', 'Скопировать', 'copy', '', 'primary')}`,
+    )
+  else if (d.type === 'voiceTransfer') toast('Звонок перенесён в другую вкладку')
+  else if (d.type === 'error') toast(d.error)
+  else if (d.type === 'signal') voice.signal(d).catch((e) => toast(e.message))
+  else if (d.type === 'rtc') voice.result(d)
+  else if (d.type === 'pong') {
+    ping = Date.now() - d.time
+    if ($('#ping')) $('#ping').textContent = ping + ' мс'
+  }
+}
+
+function send(d) {
+  if (mode === 'demo') return demoAction(d)
+  if (ws?.readyState === 1) ws.send(JSON.stringify(d))
+  else toast('Нет соединения')
+}
+function pauseSession(reason) {
+  paused = true
+  clearTimeout(retry)
+  modal.close()
+  $('#app').hidden = true
+  $('#gate').hidden = false
+  const elsewhere = reason === 'other login' || reason === 'other tab'
+  const text = elsewhere
+    ? 'Подключение перешло в другой браузер или на другое устройство. Можно продолжить здесь.'
+    : reason === 'logout'
+      ? 'Ты вышел из аккаунта.'
+      : 'Срок входа истёк. Войди снова со своим логином и паролем.'
+  $('#gate').innerHTML =
+    '<div class="card inner"><h2>YopsToJmehel</h2><p>' +
+    text +
+    '</p>' +
+    act('resume', elsewhere ? 'Продолжить здесь' : 'Войти', '', '', 'primary') +
+    '</div>'
+}
+function retryConnection() {
+  if (paused) return
+  clearTimeout(retry)
+  const wait = Math.min(15000, 1000 * 2 ** Math.min(attempts++, 4))
+  const text = navigator.onLine ? 'Восстанавливаем соединение…' : 'Нет сети. Ждём подключения…'
+  if (!my()) $('#gate').innerHTML = '<div class="card inner"><h2>YopsToJmehel</h2><p>' + text + '</p></div>'
+  else if (attempts === 1) toast(text)
+  retry = setTimeout(restore, wait)
+}
+async function restore() {
+  if (paused || connected || ws?.readyState === 0) return
+  clearTimeout(retry)
+  try {
+    const state = await request('me')
+    if (paused || connected || ws?.readyState === 0) return
+    if (!state.me) return pauseSession('expired')
+    if (me && me !== state.me) {
+      location.reload()
+      return
+    }
+    mode = state.mode
+    myLogin = state.login || ''
+    connect()
+  } catch {
+    retryConnection()
+  }
+}
+function connect() {
+  clearTimeout(retry)
+  const socket = new DesktopSocket()
+  ws = socket
+  let awaitingPong = 0
+  const heartbeat = setInterval(() => {
+    if (ws !== socket || !connected) return
+    if (awaitingPong && Date.now() - awaitingPong > 45000) {
+      socket.close()
+      return
+    }
+    if (!awaitingPong) {
+      awaitingPong = Date.now()
+      send({ type: 'ping', time: awaitingPong })
+    }
+  }, 12000)
+  const firstState = setTimeout(() => {
+    if (ws === socket && !connected) socket.close()
+  }, 15000)
+  socket.onmessage = (e) => {
+    if (ws !== socket) return
+    const data = JSON.parse(e.data)
+    if (data.type === 'pong' && data.time === awaitingPong) awaitingPong = 0
+    const ready = !connected && data.type === 'state'
+    const refresh = ready && !!current
+    if (ready) {
+      clearTimeout(firstState)
+      connected = true
+    }
+    receive(data)
+    if (ready) {
+      if (attempts)
+        toast(
+          previousVoice ? 'Чат восстановлен. В звонок можно вернуться кнопкой слева.' : 'Связь восстановлена',
+        )
+      attempts = 0
+      send({ type: 'ping', time: Date.now() })
+      if (refresh) send({ type: 'history', ch: current })
+    }
+  }
+  socket.onclose = (e) => {
+    clearInterval(heartbeat)
+    clearTimeout(firstState)
+    if (ws !== socket) return
+    connected = false
+    if (voice.info.room && voice.info.room !== 'afk') previousVoice = voice.info.room
+    voice.clear()
+    drawControls()
+    if (e.code === 4001) return pauseSession(e.reason)
+    retryConnection()
+  }
+}
+addEventListener('online', () => {
+  if (attempts) restore()
+})
+const request = desktop.request.bind(desktop)
+async function start() {
+  try {
+    const state = await request('me')
+    mode = state.mode
+    myLogin = state.login || ''
+    if (state.me) {
+      history.replaceState(null, '', '/')
+      return connect()
+    }
+    const invite = location.hash.match(/^#invite=([a-f0-9-]+)$/)?.[1]
+    function login(reg) {
+      const setup = state.setup
+      $('#gate').innerHTML =
+        `<form class="card"><div class="cover"><img src="server.png"></div><div class="inner"><h2>YopsToJmehel</h2><p>${setup ? 'Создай профиль владельца' : reg ? 'Вступить по приглашению' : 'С возвращением!'}</p>
+   ${field('Логин для входа', 'login', '', 'autocomplete="username" required maxlength=24')}
+   ${field('Пароль', 'password', '', 'type=password required minlength=10 maxlength=128 placeholder="От 10 символов" autocomplete="' + (reg ? 'new-password' : 'current-password') + '"')}
+   ${reg ? nickField() : ''}
+   ${reg && (!setup || !state.local) ? field(setup ? 'Ключ владельца' : 'Код или ссылка приглашения', 'code', invite || '', 'required') : ''}
+   <div id="fault"></div><button class="primary">${reg ? 'Создать аккаунт' : 'Войти'}</button>
+   ${setup ? (state.local ? '<small>Локальная проверка · только на этом устройстве</small>' : '') : act('swap', reg ? 'Уже есть аккаунт? Войти' : 'У меня есть приглашение', '', '', 'swap')}</div></form>`
+      const swap = $('.swap')
+      if (swap) swap.onclick = () => login(!reg)
+      $('.card').onsubmit = async (e) => {
+        e.preventDefault()
+        const b = $('.card .primary')
+        b.disabled = true
+        try {
+          const fields = Object.fromEntries(new FormData(e.target))
+          if (reg && !setup) fields.code = fields.code.trim().split('#invite=').pop()
+          await request('auth', { ...fields, register: reg })
+          history.replaceState(null, '', '/')
+          location.reload()
+        } catch (err) {
+          $('#fault').textContent = err.message
+          b.disabled = false
+        }
+      }
+    }
+    login(state.setup || !!invite)
+  } catch (e) {
+    $('#gate').innerHTML =
+      '<div class="card"><div class="cover"><img src="server.png" alt=""></div><div class="inner"><h2>YopsToJmehel</h2><p>Нет связи с сервером. Проверь подключение к интернету.</p>' +
+      act('resume', 'Попробовать снова', '', '', 'primary') +
+      act('route', 'Сменить адрес', 'signal', '', 'swap') +
+      '</div></div>'
+    addEventListener('online', () => location.reload(), { once: true })
+  }
+}
+async function upload(file) {
+  if (!file?.size) return ''
+  if (file.size > 2000000 || !/^image\/(jpeg|png|gif|webp)$/.test(file.type))
+    throw Error('PNG, JPG, WebP или GIF до 2 МБ')
+  return mode === 'demo' ? URL.createObjectURL(file) : (await request('upload', file)).url
+}
+function profile() {
+  const u = my()
+  box(
+    'Мой профиль',
+    `<div class="banner">${u.banner ? `<img src="${esc(desktop.image(u.banner))}">` : ''}${avatar(u, 70)}</div>
+ <div class="privateLogin">${I('lock', 15)} Логин для входа <b>${esc(mode === 'demo' ? 'yops_demo' : myLogin)}</b></div>
+ ${nickField(u.name)}
+ <div id="nickError" role="alert"></div>
+ <details class="profileImages"><summary>Аватар и баннер</summary>
+ ${field('Аватар · до 2 МБ', 'avatar', '', 'type="file" accept="image/png,image/jpeg,image/gif,image/webp"')}
+ ${field('Баннер · до 2 МБ', 'banner', '', 'type="file" accept="image/png,image/jpeg,image/gif,image/webp"')}
+ </details>
+ ${field('Цвет никнейма', 'color', u.color, 'type=color')}${field('Статус', 'status', u.status, 'maxlength=50')}
+ <label>О себе<textarea name="bio" maxlength="250">${esc(u.bio)}</textarea></label>`,
+    async (data) => {
+      const error = $('#nickError'),
+        save = $('#form .primary')
+      if (save.disabled) return false
+      error.textContent = ''
+      save.disabled = true
+      try {
+        const nickname = data.nickname.trim().normalize('NFC').replace(/\s+/gu, ' ')
+        if (!nickname || [...nickname].length > 32) throw Error('Ник должен содержать от 1 до 32 символов')
+        if (members.some((m) => m.id !== u.id && m.name.toLowerCase() === nickname.toLowerCase()))
+          throw Error('Этот ник уже занят. Выбери другой.')
+        const avatar = (await upload(data.avatar)) || u.avatar,
+          banner = (await upload(data.banner)) || u.banner
+        const update = { ...data, nickname, avatar, banner }
+        const renamed = nickname !== u.name
+        if (mode === 'demo') send({ ...update, type: 'profile', name: nickname })
+        else await request('profile', update)
+        toast(renamed ? 'Ник изменён. Логин остался прежним.' : 'Профиль сохранён')
+      } catch (e) {
+        error.textContent = e.message
+        error.scrollIntoView({ block: 'nearest' })
+        return false
+      } finally {
+        save.disabled = false
+      }
+    },
+  )
+}
+function member(id) {
+  const u = person(id),
+    r = role(u),
+    canMod = admin() && u.id !== me && u.role !== 'owner' && (!admin(u) || my().role === 'owner')
+  box(
+    'Профиль',
+    `<div class="banner">${u.banner ? `<img src="${esc(desktop.image(u.banner))}">` : ''}${avatar(u, 68, true)}</div>
+ <h3 style="color:${u.color}">${esc(u.name)} ${crown(u)}</h3><span style="color:${r.color}">${esc(r.name)}</span><p>${esc(u.status)}</p><p>${esc(u.bio)}</p>
+ ${id === me ? act('profile', 'Изменить профиль', 'pencil') : ''}
+ ${u.voice && id !== me ? `<label>Громкость<input id="volume" type=range min=0 max=1 step=.01 value="${voice.info.volume[id] ?? 1}"></label>` : ''}
+ ${u.live && u.voice === my().voice ? act('watch', 'Смотреть эфир', 'monitor', id) : ''}
+ ${canMod ? act('block', u.blocked ? 'Разрешить голос' : 'Отключить голос на сервере', 'mic-off', id) : ''}
+ ${canMod && u.voice ? sel('Переместить в канал', 'move', [...channels.filter((c) => c.type === 'voice'), { id: '', name: 'Отключить от голоса' }], u.voice) : ''}
+ ${
+   canMod && my().role === 'owner'
+     ? sel(
+         'Роль',
+         'assign',
+         roles.filter((r) => r.id !== 'owner'),
+         u.role,
+       )
+     : ''
+ }`,
+  )
+  if ($('#volume')) $('#volume').oninput = (e) => voice.level(id, +e.target.value)
+  for (const type of ['assign', 'move']) {
+    const target = $('[name=' + type + ']')
+    if (target)
+      target.onchange = () => {
+        send({ type, to: id, [type === 'assign' ? 'role' : 'voice']: target.value })
+        modal.close()
+      }
+  }
+}
+function refreshMicDialog() {
+  const form = $('#micControls')
+  if (!form || !modal.open) return
+  const input = voice.input,
+    opts = voice.info
+  const inRoom = opts.room && opts.room !== 'afk'
+  const busy = input.pending || form.dataset.testing === 'yes'
+  const active = input.active || input.testing
+  const message = $('#micMessage')
+  message.textContent = busy
+    ? 'Разреши доступ к микрофону в браузере.'
+    : input.fault ||
+      (input.blocked
+        ? 'Устройство временно не передаёт звук. Проверь кнопку на гарнитуре или выбери другой микрофон.'
+        : active
+          ? input.label || 'Микрофон подключён'
+          : 'Для проверки выбери устройство и нажми кнопку ниже.')
+  message.classList.toggle('micWarning', !!input.fault && !busy)
+  $('#micAction').disabled = busy
+  $('#micAction').textContent = busy
+    ? 'Подключаем…'
+    : inRoom
+      ? input.active
+        ? 'Применить устройство'
+        : 'Включить микрофон'
+      : 'Проверить микрофон'
+  $('#micLevel').hidden = !active
+  $('#micNote').textContent = !inRoom
+    ? 'Это местная проверка. Никто тебя не слышит. При закрытии окна проверка остановится.'
+    : !input.active
+      ? 'Пока ты можешь слушать. После включения тебя услышат в комнате.'
+      : opts.mute
+        ? 'Звук выключен. Нажми красный микрофон внизу, чтобы говорить.'
+        : opts.ptt
+          ? 'Удерживай V для разговора, когда закроешь это окно.'
+          : 'Говори в микрофон. Шкала показывает уровень входного сигнала.'
+}
+async function loadInputs() {
+  const list = $('#micDevices')
+  if (!list) return
+  const preferred = list.value || voice.input.id
+  let devices = []
+  try {
+    devices = (await navigator.mediaDevices.enumerateDevices()).filter(
+      (d) => d.kind === 'audioinput' && d.deviceId && d.deviceId !== 'default',
+    )
+  } catch {}
+  if (!list.isConnected) return
+  list.replaceChildren(new Option('Системный по умолчанию', ''))
+  for (const [i, d] of devices.entries()) list.add(new Option(d.label || 'Микрофон ' + (i + 1), d.deviceId))
+  if (devices.some((d) => d.deviceId === preferred)) list.value = preferred
+  $('#micHint').hidden = devices.length > 0
+}
+function micDialog() {
+  box(
+    'Микрофон',
+    '<div id="micControls"><p id="micMessage" role="status"></p><label>Устройство ввода<select id="micDevices"><option value="">Системный по умолчанию</option></select></label><small id="micHint" hidden>Браузер может скрывать список до получения разрешения.</small><progress max="100" value="0" id="micLevel" aria-label="Уровень микрофона" hidden></progress><p id="micNote"></p><button type="button" class="primary" id="micAction"></button></div>',
+  )
+  refreshMicDialog()
+  loadInputs()
+  $('#micAction').onclick = async () => {
+    const form = $('#micControls'),
+      id = $('#micDevices').value
+    voice.wake()
+    if (voice.info.room && voice.info.room !== 'afk') {
+      await voice.startMic(id, !voice.input.active)
+    } else {
+      form.dataset.testing = 'yes'
+      refreshMicDialog()
+      await voice.testMic(id)
+      form.dataset.testing = 'no'
+    }
+    if (form.isConnected && modal.open) {
+      refreshMicDialog()
+      loadInputs()
+    }
+  }
+}
+modal.addEventListener('close', () => voice.stopTest())
+navigator.mediaDevices?.addEventListener?.('devicechange', () => {
+  if (modal.open) loadInputs()
+})
+function prefs() {
+  const opts = voice.info
+  box(
+    'Настройки',
+    act('profile', 'Мой профиль', 'user-round') +
+      act('input', 'Микрофон и проверка звука', 'mic') +
+      act('tray', 'Свернуть в трей', 'monitor') +
+      act('route', 'Сменить адрес · ' + (desktop.route ? 'pages.dev' : 'workers.dev'), 'signal') +
+      [
+        ['noise', 'Шумоподавление'],
+        ['sounds', 'Звуки входа и выхода'],
+        ['ptt', 'Говорить по клавише V'],
+      ]
+        .map(
+          ([key, title]) =>
+            `<label class="toggle">${title}<input type=checkbox data-toggle="${key}" ${opts[key] ? 'checked' : ''}></label>`,
+        )
+        .join('') +
+      `<p>Ctrl+Shift+M переключает микрофон даже в игре. Клавиша V работает в активной вкладке вне полей ввода. Через 30 минут без действий во вкладке ты перейдёшь в AFK.</p>${act('logout', 'Выйти из аккаунта', 'log-out', '', 'row red')}`,
+  )
+}
+function rolesMenu() {
+  box(
+    'Роли сервера',
+    roles
+      .map(
+        (r) =>
+          `<div class="line" style="color:${r.color}">${I('shield', 16)} ${esc(r.name)} ${r.mod ? ' · модерация' : ''}</div>`,
+      )
+      .join('') +
+      field('Новая роль', 'name', '', 'required maxlength=24') +
+      field('Цвет роли', 'color', '#b47cff', 'type=color') +
+      '<label class="toggle">Права модератора<input type=checkbox name=mod></label><p>Назначить роль можно в профиле участника.</p>',
+    (d) => send({ ...d, type: 'role' }),
+    'Добавить роль',
+  )
+}
+function channelMenu(kind) {
+  box(
+    'Создать канал',
+    sel(
+      'Тип',
+      'kind',
+      [
+        { id: 'text', name: 'Текстовый' },
+        { id: 'voice', name: 'Голосовой' },
+      ],
+      kind,
+    ) +
+      field('Название', 'name', '', 'required maxlength=28') +
+      sel('Кто видит канал', 'role', [{ id: '', name: 'Все участники' }, ...roles]) +
+      '<p>Владелец и модераторы видят все каналы.</p>',
+    (d) => send({ ...d, type: 'channel' }),
+    'Создать',
+  )
+}
+function chooseEmoji(id) {
+  box(
+    id ? 'Реакция' : 'Эмодзи',
+    `<div class="emojis">${(id ? emojis : [...emojis, '✨', '😍', '🥲', '😅', '🥰', '🥳', '🤝', '💀', '🤣', '💪', '🤔', '🌚', '🦊', '👌', '🫶', '🙌']).map((k) => `<button type="button" data-do="${id ? 'reaction' : 'insert'}" data-id="${id || ''}" data-key="${k}">${k}</button>`).join('')}</div>`,
+  )
+}
+function drawSearch() {
+  topbar()
+  drawChat(true)
+}
+document.addEventListener('change', (e) => {
+  if (e.target.dataset.toggle) voice.toggle(e.target.dataset.toggle)
+})
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-do]')
+  if (!b) return
+  const { do: a, id, key } = b.dataset,
+    m = historyMap[current]?.find((m) => m.id === +id)
+  const dismiss = () => document.body.classList.remove('rightOpen', 'leftOpen')
+  try {
+    switch (a) {
+      case 'tray':
+        modal.close()
+        await invoke('to_tray')
+        break
+      case 'route':
+        desktop.change()
+        break
+      case 'resume':
+        location.reload()
+        break
+      case 'server':
+        box(
+          'YopsToJmehel',
+          act('profile', 'Мой профиль', 'user-round') +
+            (admin()
+              ? act('invite', 'Пригласить друзей', 'user-plus') +
+                act('channel', 'Создать канал', 'plus', 'text')
+              : '') +
+            (my().role === 'owner' ? act('roles', 'Роли сервера', 'shield') : '') +
+            act('prefs', 'Настройки', 'settings'),
+        )
+        break
+      case 'demo':
+        box(
+          'Деморежим',
+          '<p>Это локальный пример с вымышленными участниками. Изменения сбросятся при обновлении. Друзья тебя не слышат.</p>',
+        )
+        break
+      case 'close':
+        modal.close()
+        break
+      case 'prefs':
+        prefs()
+        break
+      case 'input':
+        micDialog()
+        break
+      case 'profile':
+        profile()
+        break
+      case 'roles':
+        rolesMenu()
+        break
+      case 'invite':
+        send({ type: 'invite' })
+        break
+      case 'channel':
+        channelMenu(id)
+        break
+      case 'copy': {
+        const input = $('[name=url]')
+        input.select()
+        await navigator.clipboard.writeText(input.value)
+        toast('Ссылка скопирована')
+        modal.close()
+        break
+      }
+      case 'member':
+        member(id)
+        break
+      case 'block':
+        send({ type: 'block', to: id })
+        modal.close()
+        break
+      case 'menu':
+        dismiss()
+        document.body.classList.add('leftOpen')
+        break
+      case 'dismiss':
+        dismiss()
+        break
+      case 'people':
+        if (innerWidth <= 1000) {
+          dismiss()
+          document.body.classList.add('rightOpen')
+        } else document.body.classList.toggle('noPeople')
+        break
+      case 'text':
+        dismiss()
+        openChat(id)
+        break
+      case 'fold':
+        fold[id] = !fold[id]
+        drawNav()
+        break
+      case 'voice':
+        if (id !== my().voice) {
+          const transfer = !!otherVoice
+          const enter = () => {
+            voice.wake()
+            send({ type: 'join', voice: id, direct: mode === 'direct', transfer })
+          }
+          if (transfer || (mode === 'direct' && !my().voice)) {
+            box(
+              transfer ? 'Перенести звонок сюда?' : 'Прямое соединение',
+              (transfer
+                ? '<p>В другой вкладке отключатся микрофон и показ экрана. Чат останется открытым.</p>'
+                : '') +
+                (mode === 'direct'
+                  ? '<p>Звук и показ экрана идут напрямую между браузерами. Участники одной голосовой комнаты могут узнать IP-адреса друг друга.</p><p>Это касается и тех, кто войдёт позже. Подключайся только к знакомым людям.</p>'
+                  : ''),
+              enter,
+              transfer ? 'Перенести звонок' : 'Подключиться',
+            )
+          } else enter()
+        }
+        break
+      case 'leave':
+        send({ type: 'join', voice: '' })
+        break
+      case 'mute':
+      case 'deaf':
+        voice.toggle(a)
+        break
+      case 'share':
+        await voice.share()
+        break
+      case 'watch':
+        modal.close()
+        voice.wake()
+        voice.watch(id)
+        break
+      case 'hide':
+        voice.closeWatch()
+        break
+      case 'full':
+        await $('#stage video').requestFullscreen()
+        break
+      case 'view':
+        box('Изображение', `<img class="large" src="${esc(desktop.image(m.image))}">`)
+        break
+      case 'pins':
+        query = ''
+        pins = !pins
+        drawSearch()
+        break
+      case 'reset':
+        query = ''
+        pins = false
+        drawSearch()
+        break
+      case 'search':
+        box(
+          'Поиск в загруженных сообщениях',
+          field('Текст', 'q', query, 'autofocus'),
+          (d) => {
+            query = d.q
+            pins = false
+            drawSearch()
+          },
+          'Найти',
+        )
+        break
+      case 'older':
+        send({ type: 'history', ch: current, before: historyMap[current][0].id })
+        break
+      case 'emoji':
+        chooseEmoji()
+        break
+      case 'insert':
+        modal.close()
+        msg.setRangeText(key, msg.selectionStart, msg.selectionEnd, 'end')
+        msg.focus()
+        break
+      case 'react':
+        chooseEmoji(id)
+        break
+      case 'reaction':
+      case 'pin':
+        send({ type: a, ch: current, id: +id, emoji: key })
+        modal.close()
+        break
+      case 'delete':
+        box(
+          'Удалить сообщение?',
+          '<p>Оно исчезнет у всех участников.</p>',
+          () => send({ type: 'delete', ch: current, id: +id }),
+          'Удалить',
+        )
+        break
+      case 'jump':
+        $('#m' + id)?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+        break
+      case 'reply':
+        reply = m
+        draft()
+        msg.focus()
+        break
+      case 'attach':
+        $('#file').click()
+        break
+      case 'undraft':
+        reply = null
+        image = ''
+        draft()
+        break
+      case 'logout':
+        if (mode !== 'demo') await request('logout', {})
+        location.reload()
+        break
+    }
+  } catch (err) {
+    toast(err.name === 'NotAllowedError' ? 'Нет разрешения или действие отменено' : err.message)
+  }
+})
+$('#file').onchange = async (e) => {
+  try {
+    image = await upload(e.target.files[0])
+    draft()
+  } catch (e) {
+    toast(e.message)
+  }
+  e.target.value = ''
+}
+msg.oninput = () => {
+  msg.style.height = 'auto'
+  msg.style.height = msg.scrollHeight + 'px'
+}
+msg.onkeydown = (e) => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+    e.preventDefault()
+    $('#composer').requestSubmit()
+  }
+}
+$('#composer').onsubmit = (e) => {
+  e.preventDefault()
+  if (!connected || (!msg.value.trim() && !image)) return
+  send({ type: 'post', ch: current, body: msg.value.trim(), image, reply: reply?.id })
+  msg.value = ''
+  msg.style.height = 'auto'
+  reply = null
+  image = ''
+  draft()
+  query = ''
+  pins = false
+  topbar()
+  msg.focus()
+}
+modal.onclick = (e) => {
+  if (e.target === modal) modal.close()
+}
+start()
+

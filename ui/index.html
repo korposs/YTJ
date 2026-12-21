@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content" />
+    <meta name="theme-color" content="#14121c" />
+    <meta name="referrer" content="no-referrer" />
+    <title>YopsToJmehel</title>
+    <link rel="icon" href="server.png" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div id="gate"><div class="card inner"><h2>YopsToJmehel</h2><p>Подключаемся к серверу…</p></div></div>
+    <div id="app" hidden>
+      <aside id="left">
+        <button class="brand" data-do="server">
+          <img src="server.png" /><strong>YopsToJmehel</strong><i data-i="chevron-down"></i>
+        </button>
+        <div id="nav"></div>
+        <div id="call"></div>
+        <div id="self"></div>
+      </aside>
+      <main>
+        <header id="top"></header>
+        <div id="stage" hidden></div>
+        <div id="scroll"><div id="chat"></div></div>
+        <div id="write">
+          <div id="draft"></div>
+          <form id="composer">
+            <button type="button" class="icon" data-do="attach" title="Прикрепить изображение">
+              <i data-i="circle-plus"></i>
+            </button>
+            <textarea id="msg" rows="1" autocomplete="off" maxlength="2500" aria-label="Сообщение"></textarea>
+            <button type="button" class="icon" data-do="emoji" title="Эмодзи">
+              <i data-i="face-slightly-smiling"></i>
+            </button>
+            <button id="send" class="icon" title="Отправить"><i data-i="send-horizontal"></i></button>
+          </form>
+        </div>
+      </main>
+      <aside id="right"></aside>
+      <div id="shade" data-do="dismiss"></div>
+    </div>
+    <input type="file" id="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden />
+    <dialog id="modal"></dialog>
+    <div id="toast" role="status" hidden></div>
+    <script src="icons.js"></script>
+    <script src="voice.js"></script>
+    <script src="desktop.js"></script><script src="app.js"></script><script src="context.js"></script>
+  </body>
+</html>
+
+
