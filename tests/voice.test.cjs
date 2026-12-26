@@ -30,7 +30,7 @@ for (const scenario of ['retry','leave','failed','permission']) {
     }
     const context = {
       crypto,mode:'sfu',me:'me', members:[], person:()=>({voice:'lobby'}),
-      addEventListener(){},setInterval(){},drawControls(){},refreshMicDialog(){},showVideo(){},
+      addEventListener(){},setInterval(){},clearInterval(){},drawControls(){},refreshMicDialog(){},showVideo(){},
       modal:{open:true}, document:{getElementById(){}},
       setTimeout(fn,ms){ if(ms===1200) retry=fn }, clearTimeout(){},
       navigator:{mediaDevices:{async getUserMedia(){

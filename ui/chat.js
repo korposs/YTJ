@@ -57,7 +57,7 @@ async function notifySystem(title,body,ch,test=false) {
   }catch{report('Ошибка отправки. Проверь разрешения на уведомления.')}
 }
 function newMessage({m,ch}) {
-  if(m.by===me || !channel(ch)) return
+  if((typeof my==='function' && my()?.presence==='dnd') || m.by===me || !channel(ch)) return
   const tag=tagged(m)
   if(!noticeOn(tag?'tags':'messages'))return
   const title=(tag?'Вас упомянули · ':'')+(person(m.by)?.name||'Участник')+' · #'+channel(ch).name
@@ -81,7 +81,7 @@ const savedPins = new Map(), pinCursor = new Map()
 let contextPage, requestedPin
 const pinList=()=>savedPins.get(current)||[]
 function setPins(ch,list){
-  savedPins.set(ch,list.sort((a,b)=>(b.pinnedAt||b.at)-(a.pinnedAt||a.at)||b.id-a.id))
+  savedPins.set(ch,list.sort((a,b)=>b.id-a.id))
 }
 function syncPin(ch,m){
   const list=(savedPins.get(ch)||[]).filter(x=>x.id!==m.id)
@@ -112,6 +112,7 @@ function cyclePin(id){
   const list=pinList()
   if(!list.length)return
   const idx=list.findIndex(x=>x.id===id)
+  if(typeof holdPin==='function')holdPin()
   pinCursor.set(current,list[(idx+1)%list.length].id)
   query='';pins=false;contextPage=null;requestedPin=null
   topbar()
@@ -133,7 +134,7 @@ document.addEventListener('contextmenu',e=>{
   menu.className='channelMenu'
   menu.popover='auto'
   menu.innerHTML='<strong>'+esc(c.name)+'</strong>'+act('renameRoom','Переименовать','pencil',id)+
-    (id==='afk'?'':act('removeRoom','Удалить канал','trash',id,'row red'))
+    (c.type==='text'?act('access','Доступ','lock',id):'')+act('removeRoom','Удалить канал','trash',id,'row red')
   document.body.append(menu)
   menu.addEventListener('toggle',event=>{if(event.newState==='closed')menu.remove()})
   menu.showPopover()
@@ -155,7 +156,7 @@ let panelTab='overview', panelData
 const panelOpen=()=>modal.open && !!$('#ownerHub') && my()?.role==='owner'
 function requestPanel(action,params={}) {
   if(my()?.role!=='owner')return
-  send({type:'ownerPanel',action,...params})
+  send({type:'ownerPanel',action,table:panelData?.records?.table,page:panelData?.records?.page,...params})
 }
 function openPanel(){
   panelData=null
@@ -167,7 +168,7 @@ function renderPanel(data=panelData) {
   if(!panelOpen() || !data)return
   panelData=data
   const root=$('#ownerHub')
-  const tabs=[['overview','Сводка'],['users','Пользователи'],['invites','Приглашения']]
+  const tabs=[['overview','Сводка'],['users','Пользователи'],['invites','Приглашения'],...(data.records?[['records','Данные'],['notice','Объявление']]:[])]
   const metric=(label,value)=>'<div><strong>'+esc(value)+'</strong><small>'+label+'</small></div>'
   const row=(label,value)=>'<div class="infoRow"><span>'+label+'</span><b>'+value+'</b></div>'
   root.innerHTML='<div class="hubTabs">'+tabs.map(([k,label])=>act('hubTab',label,'',k,panelTab===k?'isActive':'')).join('')+btn('hubRefresh','rotate-cw','Обновить данные')+'</div><div class="hubBody"></div>'
@@ -179,6 +180,8 @@ function renderPanel(data=panelData) {
     row('Открытых соединений',data.connections)+row('Голосовой сервер SFU',data.sfu?'Настроен':'Не настроен')+
     row('Резервный маршрут TURN',data.turn?'Настроен':'Не настроен')+row('Каналы',channels.filter(c=>c.type==='text').length+' текст. · '+channels.filter(c=>c.type==='voice').length+' голос.')+
     '<small>Снимок на '+new Date().toLocaleTimeString('ru')+'. Статус SFU и TURN показывает наличие настроек.</small>'
+    if(data.traffic) trafficPanel(body,data.traffic)
+  }else if(panelTab==='records'||panelTab==='notice'){ extraPanel(body,data)
   }else if(panelTab==='users'){
     body.innerHTML='<input id="hubSearch" type="search" placeholder="Найти по нику" aria-label="Поиск пользователей"><div id="hubUsers"></div>'
     const filter=()=>{
@@ -186,7 +189,7 @@ function renderPanel(data=panelData) {
       $('#hubUsers').innerHTML=members.filter(u=>u.name.toLowerCase().includes(q)).sort((a,b)=>Number(b.online)-Number(a.online)).map(u=>{
         const count=data.sessions.find(s=>s.who===u.id)?.n||0
         return '<div class="userRow">'+avatar(u,34,true)+'<div><b>'+esc(u.name)+'</b><small>'+esc(role(u).name)+' · сеансов '+count+(u.voice?' · '+esc(channel(u.voice)?.name):'')+'</small></div>'+
-          (count&&u.id!==me?act('endSessions','Завершить сеансы','',u.id,'danger'):'')+'</div>'
+          (count&&u.id!==me?act('endSessions','Завершить сеансы','',u.id,'danger'):'')+(data.records && u.id!==me?btn('removeAccount','trash','Удалить аккаунт',u.id,'red'):'')+'</div>'
       }).join('')||'<p>Никого не нашли</p>'
     }
     $('#hubSearch').oninput=filter

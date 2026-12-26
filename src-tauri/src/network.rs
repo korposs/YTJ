@@ -147,6 +147,7 @@ impl Network {
         let res = self
             .client
             .get(url)
+            .timeout(Duration::from_secs(90))
             .header(header::COOKIE, self.cookie())
             .send()
             .await
@@ -160,6 +161,8 @@ impl Network {
         if !matches!(
             mime.as_str(),
             "image/png" | "image/jpeg" | "image/gif" | "image/webp"
+            | "audio/mpeg" | "audio/wav" | "audio/ogg" | "audio/webm" | "audio/mp4"
+            | "video/mp4" | "video/webm"
         ) {
             return None;
         }
@@ -195,6 +198,7 @@ pub async fn api(
             .map_err(|_| "Ошибка файла")?;
         net.client
             .post(url)
+            .timeout(Duration::from_secs(90))
             .header(header::CONTENT_TYPE, data["mime"].as_str().unwrap_or(""))
             .body(bytes)
     } else {

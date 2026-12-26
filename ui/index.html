@@ -10,6 +10,9 @@
     <link rel="stylesheet" href="style.css" />
     <link rel="stylesheet" href="social.css" />
     <link rel="stylesheet" href="chat.css" />
+  <link rel="stylesheet" href="studio.css">
+    <link rel="stylesheet" href="theme.css">
+    <script src="theme.js"></script>
   </head>
   <body>
     <div id="gate"><div class="card inner"><h2>YopsToJmehel</h2><p>Подключаемся к серверу…</p></div></div>
@@ -29,7 +32,7 @@
         <div id="write">
           <div id="draft"></div>
           <form id="composer">
-            <button type="button" class="icon" data-do="attach" title="Прикрепить изображение">
+            <button type="button" class="icon" data-do="attach" title="Прикрепить медиа до 12 МБ">
               <i data-i="circle-plus"></i>
             </button>
             <textarea id="msg" rows="1" autocomplete="off" maxlength="2500" aria-label="Сообщение"></textarea>
@@ -43,7 +46,7 @@
       <aside id="right"></aside>
       <div id="shade" data-do="dismiss"></div>
     </div>
-    <input type="file" id="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden />
+    <input type="file" id="file" accept="image/png,image/jpeg,image/gif,image/webp,video/mp4,video/webm,audio/ogg,audio/mpeg,audio/wav,audio/webm,audio/mp4" hidden />
     <dialog id="modal"></dialog>
     <div id="toast" role="status" hidden></div>
     <script src="icons.js"></script>
@@ -51,6 +54,7 @@
     <script src="desktop.js"></script><script src="app.js"></script><script src="context.js"></script><script src="release.js"></script>
     <script src="social.js"></script>
     <script src="chat.js"></script>
+  <script src="studio.js"></script>
   </body>
 </html>
 

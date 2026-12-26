@@ -71,11 +71,11 @@ const nickField = (name = '') =>
     'Ник на сервере',
     'nickname',
     name,
-    'required maxlength="64" autocomplete="nickname" placeholder="Например, Лунный кот 🌙" aria-describedby="nickHelp"',
+    'required maxlength="64" autocomplete="nickname" placeholder="Например, хэхл" aria-describedby="nickHelp"',
   ) + '<small id="nickHelp">Его видят друзья. До 32 символов, можно с пробелами и эмодзи.</small>'
 function avatar(u, size = 38, status = false) {
   const color = u.color || '#cfa3ff'
-  return `<span class="avatar" data-user="${u.id}" style="width:${size}px;height:${size}px;background:linear-gradient(135deg,${color},#443069);font-size:${size * 0.44}px">${u.avatar ? `<img src="${esc(desktop.image(u.avatar))}" alt="">` : esc([...u.name][0].toUpperCase())}${status ? `<b class="dot ${u.online ? 'on' : ''}"></b>` : ''}</span>`
+  return `<span class="avatar" data-user="${u.id}" style="width:${size}px;height:${size}px;background:linear-gradient(135deg,${color},#443069);font-size:${size * 0.44}px">${u.avatar ? `<img src="${esc(desktop.image(u.avatar))}" alt="">` : esc([...u.name][0].toUpperCase())}${status ? presenceDot(u) : ''}</span>`
 }
 const crown = (u) =>
   u.role === 'owner' ? `<span class="gold" title="Владелец">${I('crown', 15)}</span>` : ''
@@ -95,11 +95,11 @@ function drawNav() {
                 .map((c) => {
                   const group = members.filter((u) => u.voice === c.id)
                   return (
-                    `<button data-do="${type}" data-id="${c.id}" class="chan ${c.id === current ? 'selected' : ''} ${my().voice === c.id ? 'joined' : ''}">${I(type === 'text' ? 'hash' : c.id === 'afk' ? 'moon' : 'volume-2')}<span>${esc(c.name)}</span>${c.role ? I('lock', 14) : ''}${group.length ? `<small>${group.length}</small>` : unread[c.id] ? '<b class="new"></b>' : ''}</button>` +
+                    `<button data-do="${type}" data-id="${c.id}" class="chan ${c.id === current ? 'selected' : ''} ${my().voice === c.id ? 'joined' : ''}">${I(type === 'text' ? 'hash' : c.id === 'afk' ? 'moon' : 'volume-2')}<span>${esc(c.name)}</span>${c.role || c.private ? I('lock', 14) : ''}${group.length ? `<small>${group.length}</small>` : unread[c.id] ? '<b class="new"></b>' : ''}</button>` +
                     group
                       .map(
                         (u) =>
-                          `<button class="speaker" data-do="member" data-id="${u.id}">${avatar(u, 23)}<span>${esc(u.name)}</span>${live(u)}${u.deaf ? I('headphone-off', 15) : u.mute ? I('mic-off', 15) : ''}</button>`,
+                          `<button class="speaker" data-do="member" data-id="${u.id}">${avatar(u, 23)}<span ${nickAttributes(u)}>${esc(u.name)}</span>${listenBadge(u)}${live(u)}${u.deaf ? I('headphone-off', 15) : u.mute ? I('mic-off', 15) : ''}</button>`,
                       )
                       .join('')
                   )
@@ -126,7 +126,7 @@ function drawMembers() {
               group
                 .map(
                   (u) =>
-                    `<button class="person ${on ? '' : 'offline'}" data-do="member" data-id="${u.id}">${avatar(u, 37, true)}<span><strong style="color:${u.color}">${esc(u.name)}${crown(u)}</strong>${u.status || u.voice ? `<small>${esc(u.status || channel(u.voice)?.name)}</small>` : ''}</span>${live(u)}</button>`,
+                    `<button class="person ${on ? '' : 'offline'}" data-do="member" data-id="${u.id}">${avatar(u, 37, true)}<span><strong ${nickAttributes(u)}>${esc(u.name)}${crown(u)}</strong>${u.status || u.voice ? `<small>${esc(u.status || channel(u.voice)?.name)}</small>` : ''}</span>${listenBadge(u)}${live(u)}</button>`,
                 )
                 .join('')
       })
@@ -138,7 +138,7 @@ function drawControls() {
   const u = my(),
     { mute, deaf, room, live: sharing, ptt } = voice.info
   $('#self').innerHTML =
-    `<button data-do="profile" class="selfuser">${avatar(u, 36, true)}<span><strong>${esc(u.name)}</strong><small>${mode === 'demo' ? 'Демо' : connected ? 'В сети' : 'Нет связи'}</small></span></button>${btn('mute', mute ? 'mic-off' : 'mic', mute ? 'Включить микрофон' : 'Выключить микрофон', '', mute ? 'red' : '')}${btn('deaf', deaf ? 'headphone-off' : 'headphones', deaf ? 'Включить звук' : 'Выключить звук', '', deaf ? 'red' : '')}${btn('prefs', 'settings', 'Настройки')}`
+    `<button data-do="profile" class="selfuser">${avatar(u, 36, true)}<span><strong ${nickAttributes(u)}>${esc(u.name)}</strong><small>${mode === 'demo' ? 'Демо' : connected ? presenceName(u) : 'Нет связи'}</small></span></button>${btn('mute', mute ? 'mic-off' : 'mic', mute ? 'Включить микрофон' : 'Выключить микрофон', '', mute ? 'red' : '')}${btn('deaf', deaf ? 'headphone-off' : 'headphones', deaf ? 'Включить звук' : 'Выключить звук', '', deaf ? 'red' : '')}${btn('prefs', 'settings', 'Настройки')}`
   $('#call').innerHTML = room
     ? `<div class="line"><strong class="green">${I('signal', 17)} ${esc(channel(room)?.name)}</strong><small id="ping" title="Задержка до сервера чата">${ping ? ping + ' мс' : ''}</small>${btn('leave', 'phone-off', 'Выйти', '', 'red')}</div>${ptt ? '<small>Удерживай V для разговора</small>' : ''}${room === 'afk' ? '' : act('share', sharing ? 'Завершить эфир' : 'Показать экран', sharing ? 'monitor-stop' : 'monitor-up', '', 'invite')}`
     : ''
@@ -177,6 +177,10 @@ function drawControls() {
     row.innerHTML = I(mute ? 'mic-off' : 'mic', 15) + '<span>' + esc(label) + '</span>' + I('settings-2', 15)
     $('#call').lastElementChild.before(row)
   }
+  if(sharing && studioEnabled){
+    const viewers=(u.viewers||[]).map(id=>person(id)?.name).filter(Boolean)
+    $('#call').insertAdjacentHTML('beforeend',act('audience','Зрители · '+viewers.length,'',me,'audience'))
+  }
   if (!room || room === 'afk') {
     const button = $('#self [data-do=mute]')
     button.title = 'Проверить микрофон'
@@ -209,7 +213,7 @@ function drawChat(force = false) {
       ? filtered
           .map((m,i) => {
             const previous=filtered[i-1], compact=!pins && !query && previous?.by===m.by && m.at-previous.at<300000 && dayLabel(m.at)===dayLabel(previous.at)
-            const u = person(m.by),
+            const u = person(m.by) || {id:m.by,name:'Удалённый пользователь',color:'#a9a4bb'},
               day = dayLabel(m.at),
               prev = list.find((x) => x.id === m.reply),
               divider = last === day ? '' : `<div class="date">${day}</div>`
@@ -219,8 +223,8 @@ function drawChat(force = false) {
               divider +
               `<article id="m${m.id}" class="${compact?'compact':''}"><button data-do="member" data-id="${u.id}">${avatar(u, 42)}</button><div class="body">
  ${prev ? `<button class="quote" data-do="jump" data-id="${prev.id}">${I('reply', 14)} <b>${esc(person(prev.by)?.name)}</b> ${esc(prev.body.slice(0, 55) || 'Изображение')}</button>` : ''}
- <div class="line"><button class="name" style="color:${u.color}" data-do="member" data-id="${u.id}">${esc(u.name)}</button>${crown(u)}<time>${new Date(m.at).toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' })}</time>${m.pin ? I('pin', 14) : ''}</div>
- ${m.body ? `<div class="content">${richText(m)}</div>` : ''}${m.image ? `<button class="media" data-do="view" data-id="${m.id}"><img src="${esc(desktop.image(m.image))}" alt="Вложение"></button>` : ''}
+ <div class="line"><button class="name" data-do="member" data-id="${u.id}" ${nickAttributes(u,1)}>${esc(u.name)}</button>${crown(u)}<time>${new Date(m.at).toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' })}</time>${m.pin ? I('pin', 14) : ''}</div>
+ ${m.body ? `<div class="content">${richText(m)}</div>` : ''}${m.image ? `<button class="media" data-do="view" data-id="${m.id}">${mediaPreview(m.image,m.mediaKind)}</button>` : ''}
  <div class="reacts">${Object.entries(m.react)
    .filter(([, v]) => v.length)
    .map(
@@ -230,7 +234,7 @@ function drawChat(force = false) {
    .join(
      '',
    )}${Object.values(m.react).some((v) => v.length) ? btn('react', iconSmile, 'Ещё реакция', m.id) : ''}</div>
- </div><div class="msgbar">${btn('react', iconSmile, 'Реакция', m.id)}${btn('reply', 'reply', 'Ответить', m.id)}${admin() ? btn('pin', 'pin', 'Закрепить или открепить', m.id) : ''}${me === u.id || admin() ? btn('delete', 'trash', 'Удалить', m.id) : ''}</div></article>`
+ </div><div class="msgbar">${btn('react', iconSmile, 'Реакция', m.id)}${btn('reply', 'reply', 'Ответить', m.id)}${!m.pin || admin() || m.pinnedBy===me ? btn('pin', 'pin', m.pin?'Открепить':'Закрепить', m.id) : ''}${me === u.id || admin() ? btn('delete', 'trash', 'Удалить', m.id) : ''}</div></article>`
             )
           })
           .join('')
@@ -242,18 +246,21 @@ function drawChat(force = false) {
     for (const img of document.querySelectorAll('.media img'))
       if (!img.complete) img.onload = () => (log.scrollTop = log.scrollHeight)
   } else log.scrollTop = old
+  refreshJump()
   msg.placeholder = 'Написать в #' + (channel(current)?.name || '')
 }
 function draft() {
   $('#draft').innerHTML =
     reply || image
-      ? `${image ? `<img src="${esc(desktop.image(image))}">` : ''}${reply ? 'Ответ для ' + esc(person(reply.by)?.name) : ''}${btn('undraft', 'x', 'Сбросить')}`
+      ? `${image ? mediaPreview(image,draftKind) : ''}${reply ? 'Ответ для ' + esc(person(reply.by)?.name) : ''}${btn('undraft', 'x', 'Сбросить')}`
       : ''
 }
 function openChat(id) {
   contextPage=null;requestedPin=null
   hideChoices()
+  ++pasteEpoch
   current = id
+  releasePin()
   unread[id] = 0
   query = ''
   pins = false
@@ -268,11 +275,13 @@ function openChat(id) {
 }
 function showVideo(stream, id) {
   const stage = $('#stage')
+  stage.classList.remove('theater')
   stage.hidden = !stream
   stage.innerHTML = ''
   if (!stream) return
   stage.innerHTML = `<div class="line">${I('monitor', 18)} ${esc(person(id)?.name)}<span class="live">ЭФИР</span><div class="spacer"></div>${btn('full', 'maximize', 'На весь экран')}${btn('hide', 'x', 'Свернуть')}</div><video autoplay playsinline muted></video>`
   $('#stage video').srcObject = stream
+  streamTools(id)
 }
 function receive(d) {
   if(d.type==='ownerPanel') return renderPanel(d)
@@ -289,13 +298,16 @@ function receive(d) {
     }
     const first = !my(),
       prior = my()?.voice
+    const changedAuthors=d.members.length!==members.length || d.members.some((m,i)=>m.gradient?.end!==members[i]?.gradient?.end || m.gradient?.angle!==members[i]?.gradient?.angle || ['name','color','avatar','role','nickFont'].some(k=>m[k]!==members[i]?.[k]))
     ;({ me, members, channels, roles } = d)
+    studioState(d)
     sharedOrder = !!d.channelOrder
     for(const id of savedPins.keys()) if(!channel(id)) {savedPins.delete(id);pinCursor.delete(id)}
     otherVoice = d.otherVoice || ''
     if (my()?.voice || otherVoice || my()?.blocked) previousVoice = ''
     $('#gate').hidden = true
     $('#app').hidden = false
+    if (!channel(current) && current && modal.open && $('#form .large,#form .playback'))modal.close()
     if (!channel(current)) openChat(channels.find((c) => c.type === 'text').id)
     for (const id of Object.keys(historyMap)) if (!channel(id)) delete historyMap[id]
     if (prior !== my().voice) modal.close()
@@ -304,8 +316,8 @@ function receive(d) {
     drawControls()
     drawMembers()
     topbar()
-    if (reply) draft()
-    if (!first) drawChat()
+    if (reply && changedAuthors) draft()
+    if (!first && changedAuthors) drawChat()
   } else if (d.type === 'history') {
     if(!channel(d.ch))return
     if(!d.before) setPins(d.ch,d.pinned||d.items.filter(m=>m.pin))
@@ -508,10 +520,11 @@ async function start() {
     setTimeout(() => location.reload(), 15000)
   }
 }
-async function upload(file) {
+async function upload(file,chatMedia=false) {
   if (!file?.size) return ''
-  if (file.size > 2000000 || !/^image\/(jpeg|png|gif|webp)$/.test(file.type))
-    throw Error('PNG, JPG, WebP или GIF до 2 МБ')
+  if (file.size > 12582912) throw Error("Максимум 12 МБ")
+  if (!(chatMedia && /^(audio\/(mpeg|ogg|wav|webm|mp4)|video\/(mp4|webm))$/.test(file.type)) && !/^image\/(jpeg|png|gif|webp)$/.test(file.type))
+    throw Error(chatMedia?'Поддерживаются изображения, MP4, WebM, MP3, M4A, OGG и WAV':'PNG, JPG, WebP или GIF до 12 МБ')
   return mode === 'demo' ? URL.createObjectURL(file) : (await request('upload', file)).url
 }
 function profile() {
@@ -523,10 +536,10 @@ function profile() {
  ${nickField(u.name)}
  <div id="nickError" role="alert"></div>
  <details class="profileImages"><summary>Аватар и баннер</summary>
- ${field('Аватар · до 2 МБ', 'avatar', '', 'type="file" accept="image/png,image/jpeg,image/gif,image/webp"')}
- ${field('Баннер · до 2 МБ', 'banner', '', 'type="file" accept="image/png,image/jpeg,image/gif,image/webp"')}
+ ${field('Аватар · до 12 МБ', 'avatar', '', 'type="file" accept="image/png,image/jpeg,image/gif,image/webp"')}
+ ${field('Баннер · до 12 МБ', 'banner', '', 'type="file" accept="image/png,image/jpeg,image/gif,image/webp"')}
  </details>
- ${field('Цвет никнейма', 'color', u.color, 'type=color')}${field('Статус', 'status', u.status, 'maxlength=50')}
+ ${field('Цвет никнейма', 'color', u.color, 'type=color')}${field('Текст под ником', 'status', u.status, 'maxlength=50')}
  <label>О себе<textarea name="bio" maxlength="250">${esc(u.bio)}</textarea></label>`,
     async (data) => {
       const error = $('#nickError'),
@@ -539,9 +552,9 @@ function profile() {
         if (!nickname || [...nickname].length > 32) throw Error('Ник должен содержать от 1 до 32 символов')
         if (members.some((m) => m.id !== u.id && m.name.toLowerCase() === nickname.toLowerCase()))
           throw Error('Этот ник уже занят. Выбери другой.')
-        const avatar = (await upload(data.avatar)) || u.avatar,
-          banner = (await upload(data.banner)) || u.banner
-        const update = { ...data, nickname, avatar, banner }
+        const avatar = (await upload(data.avatar)) || (data.clearAvatar?'':u.avatar),
+          banner = (await upload(data.banner)) || (data.clearBanner?'':u.banner)
+        const update = { nickname, avatar, banner, status:data.status, color:data.color, bio:data.bio, ...(studioEnabled?{nickFont:data.nickFont,gradient:profileGradient(data),styles:profileStyles(data)}:{}) }
         const renamed = nickname !== u.name
         if (mode === 'demo') send({ ...update, type: 'profile', name: nickname })
         else await request('profile', update)
@@ -555,6 +568,7 @@ function profile() {
       }
     },
   )
+  profilePreview(u)
 }
 function levelControl(title, initial, apply) {
   const label = document.createElement('label')
@@ -573,13 +587,14 @@ function levelControl(title, initial, apply) {
   return label
 }
 function member(id) {
+  if(!person(id))return toast('Аккаунт удалён')
   const u = person(id),
     r = role(u),
     canMod = admin() && u.id !== me && u.role !== 'owner' && (!admin(u) || my().role === 'owner')
   box(
     'Профиль',
     `<div class="banner">${u.banner ? `<img src="${esc(desktop.image(u.banner))}">` : ''}${u.avatar ? `<button type="button" class="zoomAvatar" data-do="portrait" data-id="${id}" aria-label="Открыть аватар">${avatar(u, 68, true)}</button>` : avatar(u,68,true)}</div>
- <h3 style="color:${u.color}">${esc(u.name)} ${crown(u)}</h3><span style="color:${r.color}">${esc(r.name)}</span><p>${esc(u.status)}</p><p>${esc(u.bio)}</p>
+ <h3 ${nickAttributes(u,3)}>${esc(u.name)} ${crown(u)}</h3><span style="color:${r.color}">${esc(r.name)}</span><p>${esc(u.status)}</p><p>${esc(u.bio)}</p>
  ${id === me ? act('profile', 'Изменить профиль', 'pencil') : ''}
  ${id !== me ? '<div id="volume"></div>' : ''}
  ${u.live && u.voice === my().voice ? act('watch', 'Смотреть эфир', 'monitor', id) : ''}
@@ -695,7 +710,7 @@ function prefs() {
   const opts = voice.info
   box(
     'Настройки',
-    act('profile', 'Мой профиль', 'user-round') +
+    settingsHead() + act('profile', 'Мой профиль', 'user-round') +
       act('notices','Уведомления','volume-2') +
       (my().role==='owner'?act('ownerHub','Управление приложением','shield'):'') +
       act('input', 'Микрофон и проверка звука', 'mic') +
@@ -712,8 +727,9 @@ function prefs() {
             `<label class="toggle">${title}<input type=checkbox data-toggle="${key}" ${opts[key] ? 'checked' : ''}></label>`,
         )
         .join('') +
-      `<p>Ctrl+Shift+M переключает микрофон даже в игре. Клавиша V работает в активной вкладке вне полей ввода. Через 30 минут без действий во вкладке ты перейдёшь в AFK.</p>${act('logout', 'Выйти из аккаунта', 'log-out', '', 'row red')}`,
+      `<p>Ctrl+Shift+M переключает микрофон даже в игре. Клавиша V работает в активной вкладке вне полей ввода. </p>${act('logout', 'Выйти из аккаунта', 'log-out', '', 'row red')}`,
   )
+  settingsLayout()
 }
 function rolesMenu() {
   box(
@@ -835,7 +851,7 @@ document.addEventListener('click', async (e) => {
         showAvatar(id)
         break
       case 'member':
-        member(id)
+        memberClick(id)
         break
       case 'block':
         send({ type: 'block', to: id })
@@ -866,10 +882,12 @@ document.addEventListener('click', async (e) => {
         if (id !== my().voice) {
           const transfer = !!otherVoice
           const enter = () => {
+            if(modal.open)$('#form').dataset.joined='yes'
             voice.wake()
-            send({ type: 'join', voice: id, direct: mode === 'direct', transfer })
+            send({ type: 'join', voice: id, listenStatus:true, direct: mode === 'direct', transfer })
           }
-          if (transfer || (mode === 'direct' && !my().voice)) {
+          if(my().voice) confirmMove(id,enter)
+          else if (transfer || (mode === 'direct' && !my().voice)) {
             box(
               transfer ? 'Перенести звонок сюда?' : 'Прямое соединение',
               (transfer
@@ -889,6 +907,7 @@ document.addEventListener('click', async (e) => {
         break
       case 'mute':
       case 'deaf':
+        voice.wake()
         voice.toggle(a)
         break
       case 'share':
@@ -906,7 +925,7 @@ document.addEventListener('click', async (e) => {
         await $('#stage video').requestFullscreen()
         break
       case 'view':
-        box('Изображение', `<img class="large" src="${esc(desktop.image(m.image))}">`)
+        showAttachment(m)
         break
       case 'pins':
         query = ''
@@ -948,7 +967,7 @@ document.addEventListener('click', async (e) => {
         break
       case 'reaction':
       case 'pin':
-        send({ type: a, ch: current, id: +id, emoji: key })
+        send({ type: a, ch: current, id: +id, emoji: key, pinned:a==="pin"?!m?.pin:undefined })
         modal.close()
         break
       case 'delete':
@@ -971,6 +990,7 @@ document.addEventListener('click', async (e) => {
         $('#file').click()
         break
       case 'undraft':
+        ++pasteEpoch
         reply = null
         image = ''
         draft()
@@ -986,7 +1006,12 @@ document.addEventListener('click', async (e) => {
 })
 $('#file').onchange = async (e) => {
   try {
-    image = await upload(e.target.files[0])
+    const dest=current, epoch=++pasteEpoch
+    const file=e.target.files[0]
+    const src=await upload(file,true)
+    if(current!==dest || epoch!==pasteEpoch)return
+    draftKind=file?.type.split("/")[0]
+    image=src
     draft()
   } catch (e) {
     toast(e.message)
@@ -1006,7 +1031,7 @@ msg.onkeydown = (e) => {
 $('#composer').onsubmit = (e) => {
   e.preventDefault()
   if (!connected || (!msg.value.trim() && !image)) return
-  send({ type: 'post', ch: current, body: msg.value.trim(), image, reply: reply?.id })
+  send({ type: 'post', ch: current, body: msg.value.trim(), image, mediaKind:draftKind, reply: reply?.id })
   hideChoices()
   msg.value = ''
   msg.style.height = 'auto'

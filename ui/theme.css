@@ -1,0 +1,81 @@
+:root{--main:var(--chat);--ink:var(--chat-text);--low:var(--chat-low);--purple:var(--chat-accent);--soft:var(--chat-control);--highlight:var(--chat-highlight);--danger:var(--chat-danger);--ok:var(--chat-ok)}
+:root[data-theme=light]{color-scheme:light}
+.applyingTheme button{transition:none!important}
+#send.icon,#send.icon:hover,#send svg{color:var(--on-accent)}
+.chan.selected svg,.chan.joined svg{color:var(--purple)}
+.avatar{color:#fff}
+#form .toggle input:before{background:var(--panel)}
+#form .toggle input:checked{box-shadow:0 0 0 1px var(--border)}
+#left,#right,.themeSample>div:first-child{--ink:var(--side-text);--low:var(--side-low);--purple:var(--side-accent);--soft:var(--side-control);--highlight:var(--side-highlight);--danger:var(--side-danger);--ok:var(--side-ok)}
+dialog,.card,#toast,#contextActions,.channelMenu,#suggestions,.msgbar{--ink:var(--panel-text);--low:var(--panel-low);--purple:var(--panel-accent);--soft:var(--panel-control);--highlight:var(--panel-highlight);--danger:var(--panel-danger);--ok:var(--panel-ok)}
+:root,#left,#right,dialog,.card,#toast,#contextActions,.channelMenu,#suggestions,.msgbar{--border:color-mix(in srgb,var(--ink) 13%,transparent);--hover:color-mix(in srgb,var(--ink) 7%,transparent);color:var(--ink)}
+*{scrollbar-color:color-mix(in srgb,var(--low) 45%,transparent) transparent}
+html,body{background:var(--side);color:var(--chat-text)}
+main{background:var(--chat)}
+#left,#right{background:var(--side)}
+#top{background:color-mix(in srgb,var(--chat) 96%,var(--ink))}
+#call:not(:empty),#self{background:var(--soft)}
+.brand,.brand:hover,.avatar,.portrait button{color:white}
+.chan,.person,.speaker,.selfuser,.content,.reacts button,.older,.inner p,.inputRow,.changes,#form .row,label,.infoRow span,.channelMenu strong,#form .levelControl,#contextActions .levelControl{color:var(--ink)}
+p,small,time,.date,.chan svg,.chan small,.membersTitle small,.section,.group,.icon,.find,.person small:not(.live),.reacts .icon,#nickHelp,.preferences small,.hubBody small,.presencePicker small,.editor small,.privateLogin,#ownerHub small,#noticeResult,.hubTabs button,.userRow button,#micControls p,#contextActions strong{color:var(--low)}
+.icon:hover,.chan:hover,.speaker:hover,.person:hover,.selfuser:hover,.find:hover,.inputRow:hover,#form .row:hover,.channelMenu button:hover,#suggestions button:hover,#form .hubTabs button:hover,.smallAction:hover,#contextActions button:hover,#contextActions button:focus-visible{color:var(--ink);background:var(--hover)}
+.chan.selected{color:var(--ink);background:var(--highlight);box-shadow:inset 3px 0 var(--purple)}
+.chan.joined,.joined svg,.icon.active,.levelControl output,.privateLogin b,.profileImages summary,.editor summary,.db dt,.soundTest summary,.bell.muted,.swap,#updateStatus,.pinned b,.pinned>button:first-child:hover span,.reacts button:hover,.hubBody progress,.badge{color:var(--purple)}
+.new,#form .toggle input:checked{background:var(--purple)}
+#form .toggle input:checked:before{background:var(--panel)}
+.red,#fault,#nickError,.userRow .danger,#micControls .micWarning,#contrast:not(:empty){color:var(--danger)!important}
+.green{color:var(--ok)}
+.live{color:#fff}
+.invite,.tag,.clip,.audience,.badge,.empty div,.hubTabs .isActive,.smallAction,#suggestions button[aria-selected=true],#form .presencePicker .chosen,.backLatest{background:var(--highlight);color:var(--purple);border-color:var(--border)}
+.primary,#send,.tag.mine,.tag:hover,.invite:hover,#upgrade{background:var(--btn);color:var(--on-accent);box-shadow:none}
+#upgrade .installNow,#upgrade .icon{color:inherit}
+article:hover,.reacts button,.older{background:var(--hover)}
+article:has(.tag.mine){background:var(--highlight);box-shadow:inset 3px 0 var(--purple)}
+#pinBar,.filter,#draft:not(:empty){background:var(--highlight);border-color:var(--border)}
+.pinned>button:first-child{border-color:var(--purple)}
+#composer,.find,input,textarea,select,.presencePicker,.db dl,.editor details,.fontGrid label,#form .row,#form.preferences .row,.metrics>div{background:var(--soft);border-color:var(--border);color:var(--ink)}
+#form.preferences .row:hover,.fontGrid label:hover,.fontGrid label:has(:checked),.presencePicker button:hover,.reacts button:hover{background:var(--highlight);border-color:var(--purple)}
+#msg{color:var(--ink);background:transparent}
+#msg::placeholder,input::placeholder,textarea::placeholder{color:var(--low);opacity:1}
+#composer:focus-within,input:focus,select:focus,textarea:focus{border-color:var(--purple)}
+button:focus-visible{outline-color:var(--purple)}
+#form input[type=checkbox],#form .fontGrid input,#form .levelControl input,#contextActions .levelControl input,.hubBody progress,input[type=range]{accent-color:var(--purple)}
+#form .toggle input:not(:checked){background:var(--low)}
+dialog:not(.portrait),.card,#toast,.msgbar,#suggestions,#contextActions,.channelMenu{background:var(--panel);border-color:var(--border);box-shadow:0 16px 70px #08032035}
+dialog::backdrop{background:#08061773}
+#gate{background:radial-gradient(ellipse at 50% 34%,var(--side-highlight),var(--side))}
+#gate:before{opacity:.17}
+.banner .avatar{box-shadow:0 0 0 4px var(--panel)}
+#stage:not([hidden]){background:var(--soft)}
+#announcement .icon{color:inherit}
+.hubTabs,.infoRow,.userRow,.metrics>div,.presencePicker{border-color:var(--border)}
+#modal:has(.preferences){width:min(540px,96vw)}
+#form.preferences .hubTabs{flex-wrap:wrap}
+#form.preferences .hubTabs button{flex:1;justify-content:center;padding:9px 7px;white-space:nowrap}
+#themePage:not([hidden]){gap:15px}
+.scheme,.palettes,.paintGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.scheme button,.palettes button,.paintGrid label{background:var(--soft);border:1px solid var(--border);border-radius:12px;padding:10px;font-size:13px;font-weight:550;justify-content:center}
+.scheme button{flex-direction:column;white-space:nowrap}
+.scheme i{width:100%;height:49px;display:block;border-radius:6px;position:relative;background:linear-gradient(90deg,#181621 26%,#302d40 26%)}
+.scheme i:after{content:'';position:absolute;inset:23% 12% auto 36%;height:6px;border-radius:6px;background:#ae87fa;box-shadow:0 13px #9091a5}
+.scheme [data-mode=light] i{background:linear-gradient(90deg,#ddd9eb 26%,#fff 26%)}
+.scheme [data-mode=auto] i{background:linear-gradient(115deg,#231f33 50%,#fff 50%)}
+#themePage button[aria-pressed=true]{background:var(--highlight);border-color:var(--purple);box-shadow:inset 0 0 0 1px var(--purple)}
+.palettes i{border-radius:50%;background:var(--chip);width:15px;height:15px;box-shadow:0 0 0 1px var(--border)}
+.themeHeading{display:flex;align-items:center;justify-content:space-between;gap:7px;flex-wrap:wrap}
+.paintGrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.paintGrid label{display:grid;grid-template-columns:36px 1fr;gap:2px 9px;cursor:pointer;align-items:center}
+.paintGrid b{font-weight:550;grid-column:2;grid-row:1}
+.paintGrid small{font-size:12px;font-variant-numeric:tabular-nums}
+#themePage .paintGrid input{padding:0;grid-row:1/3;grid-column:1;width:36px;height:36px;cursor:pointer;border:none;background:none}
+.paintGrid input::-webkit-color-swatch-wrapper{padding:0}
+.paintGrid input::-webkit-color-swatch{border:1px solid var(--border);border-radius:9px}
+.themeSample{display:grid;grid-template-columns:32% 1fr;border:1px solid var(--border);border-radius:12px;overflow:hidden;font-size:13px}
+.themeSample>div{padding:12px;display:grid;gap:6px;background:var(--chat);color:var(--chat-text)}
+.themeSample>div:first-child{background:var(--side);color:var(--side-text)}
+.themeSample b{color:var(--chat-accent)}
+.themeSample>div:first-child b{color:var(--side-accent)}
+@media(max-width:465px){.scheme button,.palettes button,.paintGrid label{padding:7px 4px;font-size:12px}.paintGrid label{gap:2px 5px}.scheme,.palettes{gap:4px}#form.preferences{padding:14px}.themeSample>div{padding:8px}}
+
+#jumpLatest{position:absolute;right:24px;bottom:calc(100% + 12px);z-index:5;width:41px;height:41px;border-radius:50%;justify-content:center;align-items:center;color:var(--on-accent);background:var(--btn);box-shadow:0 4px 16px #10092042;border:1px solid var(--border)}
+#jumpLatest:hover{transform:translateY(2px)}

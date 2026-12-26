@@ -11,7 +11,7 @@ const voice = (() => {
     sounds = true,
     ctx,
     watch = '',
-    last = Date.now(),
+    streamVolume = 1,
     recent = [],
     epoch = 0
   let inputId = '',
@@ -116,6 +116,26 @@ const voice = (() => {
     o.start()
     o.stop(t + 0.3)
   }
+  function controlTone(device,off){
+    if(!ctx)return
+    const headphones=device==='deaf'
+    const steps=headphones?[290,385,525]:[615,925]
+    if(off)steps.reverse()
+    const now=ctx.currentTime
+    steps.forEach((hz,i)=>{
+      const start=now+i*(headphones ? .075 : .068)
+      const end=start+(i===steps.length-1 ? .135 : .078)
+      const osc=ctx.createOscillator(),gain=ctx.createGain()
+      osc.type=headphones?'triangle':'sine'
+      osc.frequency.setValueAtTime(hz,start)
+      gain.gain.setValueAtTime(0,start)
+      gain.gain.linearRampToValueAtTime(headphones ? .054 : .037,start+.007)
+      gain.gain.exponentialRampToValueAtTime(.0001,end)
+      osc.connect(gain).connect(ctx.destination)
+      osc.start(start)
+      osc.stop(end+.005)
+    })
+  }
   function meter(id, stream, key) {
     if (!stream.getAudioTracks().length || !ctx) return
     const node = ctx.createMediaStreamSource(stream),
@@ -133,7 +153,7 @@ const voice = (() => {
       const talk = data.some((n) => Math.abs(n - 128) > 9) && !(id === me && silent())
       document
         .querySelectorAll('[data-user="' + id + '"]')
-        .forEach((el) => el.classList.toggle('speaking', talk))
+        .forEach((el) => el.classList.toggle('speaking', talk && (flag('highlight') || !!el.closest?.('.speaker,.banner,.selfuser'))))
     }, 115)
     outputs.set(key, {
       ...outputs.get(key),
@@ -146,6 +166,7 @@ const voice = (() => {
   }
   function drop(key) {
     const pc = peers.get(key)
+    if(pc && !key.startsWith('pub:')) sampleTraffic(pc).then(n=>{pendingBytes+=n; if(n && !peers.size)measure([])})
     clearTimeout(pc?.recovery)
     pc?.cancelConnect?.()
     peers.delete(key)
@@ -173,7 +194,7 @@ const voice = (() => {
       if (o.audio) {
         const id = key.split(':')[0]
         o.audio.muted = deaf || room === 'afk' || mutedLocally.has(id)
-        const level = volume[id] ?? 1
+        const level = key.endsWith(':screen') ? streamVolume : (volume[id] ?? 1)
         if (o.gain) o.gain.set(level)
         else o.audio.volume = Math.min(1, level)
       }
@@ -268,6 +289,7 @@ const voice = (() => {
     peers.set(key, pc)
     pc.onconnectionstatechange = () => {
       if (peers.get(key) !== pc) return
+      if(pc.connectionState==='failed' && watch && key===watch+':screen' && typeof studioEnabled!=='undefined' && studioEnabled)send({type:'watch',to:''})
       if (mode === 'sfu') {
         if (pc.established && pc.connectionState === 'connected') {
           clearTimeout(pc.recovery)
@@ -307,12 +329,19 @@ const voice = (() => {
         receiver.play().catch(() => {})
         const gain = ctx ? amplify(raw, volume[id] ?? 1) : null
         audio.srcObject = gain?.stream ?? raw
-        outputs.set(key, { audio, gain, receiver })
+        outputs.set(key, { audio, gain, receiver, track })
         controls(false)
         audio.play().catch(() => toast('Нажми на страницу, чтобы включить звук'))
         if (kind === 'mic') meter(id, stream, key)
       }
-      if (kind === 'screen' && watch === id) showVideo(stream, id)
+      if (kind === 'screen' && watch === id && track.kind==='video') {
+        showVideo(stream,id)
+        const started=()=>{
+          if(watch===id && peers.get(key)===pc && typeof studioEnabled!=='undefined' && studioEnabled)send({type:'watch',to:id})
+        }
+        if(track.muted)track.addEventListener('unmute',started,{once:true})
+        else started()
+      }
     }
   }
   async function publish(kind, stream, attempt = 0, relay = preferRelay) {
@@ -333,6 +362,16 @@ const voice = (() => {
     if (pc.signalingState === 'closed') return
     const r = await rpc({ action: 'publish', sdp, kind, mids: tx.map((t) => t.mid) })
     await pc.setRemoteDescription(r.sdp)
+    if(kind==='screen'){
+      for(const {sender} of tx) if(sender?.track?.kind==='video'){
+        const params=sender.getParameters()
+        const h=stream.getVideoTracks()[0]?.getSettings?.().height||720
+        if(params.encodings?.length){
+          params.encodings[0].maxBitrate=h>720?6000000:h>480?3500000:1500000
+          await sender.setParameters(params).catch(()=>{})
+        }
+      }
+    }
     await connect(pc)
     if (sources[kind] !== stream || peers.get('pub:' + kind) !== pc) return
     await rpc({ action: 'ready', kind, session: r.session })
@@ -428,13 +467,37 @@ const voice = (() => {
     await pc.accept(sdp)
     await pc.announce(await pc.createAnswer())
   }
+  let listenTimer,waitSince=0,lastListen='',listenVisit=''
+  function reportListening(){
+    const self=person(me)
+    if(!room || !self?.visit || self.visit!==listenVisit || self.voice!==room || !connected)return
+    const group=members.filter(u=>u.voice===room && u.id!==me &&
+      (mode==='sfu'?u.pub?.mic:(!u.mute || peers.has(u.id+':mic'))))
+    let playing=0
+    for(const u of group){
+      const key=u.id+':mic',pc=peers.get(key),out=outputs.get(key)
+      if(pc?.connectionState==='connected' && out?.track?.readyState==='live' && !out.track.muted &&
+        !out.audio.paused && out.audio.readyState>=2 && (!out.gain || ctx?.state==='running')) playing++
+    }
+    let value='ready'
+    if(playing<group.length && !deaf){
+      const time=Date.now()
+      if(!waitSince)waitSince=time
+      // Avoid flashing loading on established listeners when a new speaker joins.
+      if(lastListen==='ready' && time-waitSince<1500)return
+      value=playing?'partial':time-waitSince>=15000?'failed':'loading'
+    }else waitSince=0
+    if(value===lastListen)return
+    lastListen=value
+    send({type:'listening',value,visit:listenVisit})
+  }
   function sync() {
     const next = person(me)?.voice || ''
     if (next !== room) {
       const old = room
       clear()
       room = next
-      last = Date.now()
+
       if (old || room) tone(!!room)
       if (room && room !== 'afk') startMic()
       if (room === 'afk') {
@@ -443,6 +506,14 @@ const voice = (() => {
       }
     }
     if (!room || room === 'afk') return
+    const visit=person(me)?.visit
+    if(visit && visit!==listenVisit && person(me)?.listening){
+      clearInterval(listenTimer)
+      listenVisit=visit
+      waitSince=0
+      lastListen='loading'
+      listenTimer=setInterval(reportListening,400)
+    }
     const group = members.filter((u) => u.voice === room && u.id !== me)
     if (next === room && recent.join() != group.map((u) => u.id).join()) tone(recent.length < group.length)
     recent = group.map((u) => u.id)
@@ -484,7 +555,7 @@ const voice = (() => {
   }
   async function acquire(id) {
     if (!navigator.mediaDevices?.getUserMedia) throw { name: 'Unsupported' }
-    const audio = { noiseSuppression: noise, echoCancellation: true, autoGainControl: true }
+    const audio = processing()
     if (id) audio.deviceId = { exact: id }
     const stream = await navigator.mediaDevices.getUserMedia({ audio })
     if (!stream.getAudioTracks().some((t) => t.readyState === 'live')) {
@@ -614,6 +685,7 @@ const voice = (() => {
   }
   function closeWatch() {
     if (watch && watch !== me) {
+      if(typeof studioEnabled!=='undefined' && studioEnabled && connected) send({type:'watch',to:''})
       drop(watch + ':screen')
       if (direct()) transmit(watch, { request: 'stop' })
     }
@@ -631,6 +703,8 @@ const voice = (() => {
     if (notify) controls()
   }
   function clear() {
+    clearInterval(listenTimer)
+    listenVisit=''
     epoch++
     relayRequest = null
     preferRelay = false
@@ -649,10 +723,7 @@ const voice = (() => {
   async function share() {
     if (screen) return stopScreen()
     const tag = epoch
-    const stream = await navigator.mediaDevices.getDisplayMedia({
-      video: { width: { max: 1280 }, height: { max: 720 }, frameRate: { ideal: 60, max: 60 } },
-      audio: true,
-    })
+    const stream = await navigator.mediaDevices.getDisplayMedia(displayOptions())
     if (epoch !== tag) {
       stream.getTracks().forEach((t) => t.stop())
       return
@@ -690,13 +761,12 @@ const voice = (() => {
     }
     if (name === 'noise') {
       noise = !noise
-      mic
-        ?.getAudioTracks()[0]
-        .applyConstraints({ noiseSuppression: noise, echoCancellation: true })
-        .catch(() => toast('Браузер не поддерживает настройку'))
+      applyProcessing()
     }
     if (name === 'sounds') sounds = !sounds
+    if(['noise','sounds','ptt'].includes(name))try{localStorage.setItem('voice-'+name,String({noise,sounds,ptt}[name]))}catch{}
     controls()
+    if((name==='mute'||name==='deaf') && flag('feedback'))controlTone(name,name==='mute'?mute:deaf)
   }
   function key(e) {
     if (!ptt || e.code !== 'KeyV' || e.repeat) return
@@ -712,15 +782,48 @@ const voice = (() => {
       controls()
     }
   })
-  for (const evt of ['pointerdown', 'keydown', 'pointermove'])
-    addEventListener(evt, () => (last = Date.now()))
   addEventListener('pointerdown', () => {
     if (ctx?.state === 'suspended') wake()
   })
-  setInterval(() => {
-    if (room && room !== 'afk' && !screen && Date.now() - last > 30 * 60000)
-      send({ type: 'join', voice: 'afk', direct: mode === 'direct' })
-  }, 30000)
+  const usage=new WeakMap()
+  async function sampleTraffic(pc){
+    if(mode!=='sfu'||!pc?.getStats)return 0
+    try{
+      const report=await pc.getStats()
+      let total=0
+      report.forEach(r=>{if(r.type==='inbound-rtp')total+=(r.bytesReceived||0)+(r.headerBytesReceived||0)})
+      const old=usage.get(pc)||0
+      usage.set(pc,Math.max(total,old))
+      return Math.max(0,total-old)
+    }catch{return 0}
+  }
+  let pendingBytes=0
+  async function measure(list){
+    const deltas=await Promise.all(list.map(sampleTraffic))
+    pendingBytes+=deltas.reduce((a,b)=>a+b,0)
+    if(pendingBytes && typeof studioEnabled!=='undefined' && studioEnabled && connected){
+      send({type:'traffic',bytes:pendingBytes})
+      pendingBytes=0
+    }
+  }
+  setInterval(()=>{if(peers.size || pendingBytes)measure([...peers.values()])},30000)
+  const flag=(key,defaultValue=true)=>{
+    try{return (localStorage.getItem('voice-'+key)??String(defaultValue))==='true'}catch{return defaultValue}
+  }
+  noise=flag('noise')
+  sounds=flag('sounds')
+  ptt=flag('ptt',false)
+  function processing(){
+    return {noiseSuppression:noise,echoCancellation:flag('echo'),autoGainControl:flag('autoGain')}
+  }
+  function applyProcessing(){
+    for(const device of [mic,sample])device?.getAudioTracks?.()[0]?.applyConstraints?.(processing()).catch(()=>toast('Устройство не поддерживает обработку'))
+  }
+  function displayOptions(){
+    const h=Number(localStorage.getItem('streamHeight')),height=[480,720,1080].includes(h)?h:720
+    const fps=localStorage.getItem('streamFPS')==='30'?30:60
+    return {video:{width:{max:Math.round(height*16/9)},height:{max:height},frameRate:{ideal:fps,max:fps}},audio:flag('shareAudio')}
+  }
   return {
     testMic,
     stopTest,
@@ -742,6 +845,9 @@ const voice = (() => {
     result,
     signal,
     sync,
+    flag,applyProcessing,controlTone,
+    setStreamVolume(level){streamVolume=clamp(level);controls(false)},
+    get streamVolume(){return streamVolume},
     toggle,
     share,
     clear,
