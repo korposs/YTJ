@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod network;
+mod updates;
 use network::Network;
 use std::sync::Arc;
 use tauri::{
@@ -25,6 +26,31 @@ fn to_tray(window: tauri::WebviewWindow) {
     let _ = window.hide();
 }
 
+#[tauri::command]
+fn notify(
+    app: tauri::AppHandle,
+    title: String,
+    body: String,
+    channel: String,
+) -> Result<(), String> {
+    let id = app.config().identifier.clone();
+    let key = windows_registry::CURRENT_USER
+        .create(format!(r"Software\Classes\AppUserModelId\{id}"))
+        .map_err(|e| e.to_string())?;
+    key.set_string("DisplayName", "YopsToJmehel")
+        .map_err(|e| e.to_string())?;
+    tauri_winrt_notification::Toast::new(&id)
+        .title(&title.chars().take(100).collect::<String>())
+        .text1(&body.chars().take(180).collect::<String>())
+        .on_activated(move |_| {
+            show(&app);
+            let _ = app.emit("notification-open", &channel);
+            Ok(())
+        })
+        .show()
+        .map_err(|e| e.to_string())
+}
+
 fn main() {
     let net = Arc::new(Network::new());
     tauri::Builder::default()
@@ -39,6 +65,14 @@ fn main() {
                 .build(),
         )
         .manage(net.clone())
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.hide().is_ok() {
+                    api.prevent_close();
+                    let _ = window.emit("hidden-to-tray", ());
+                }
+            }
+        })
         .register_asynchronous_uri_scheme_protocol("media", move |_, req, responder| {
             let net = net.clone();
             tauri::async_runtime::spawn(async move {
@@ -111,7 +145,10 @@ fn main() {
             network::socket,
             network::send_frame,
             network::disconnect,
-            to_tray
+            to_tray,
+            notify,
+            updates::check_update,
+            updates::install_update
         ])
         .run(tauri::generate_context!())
         .expect("Не удалось запустить YopsToJmehel");

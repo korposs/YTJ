@@ -25,18 +25,68 @@ const voice = (() => {
   const peers = new Map(),
     outputs = new Map(),
     pending = new Map(),
-    volume = {},
+    volume = Object.create(null),
     sources = {}
+  const mutedLocally = new Set()
+  let inputGain = 1, capture, preview
+  const clamp = value => Math.max(0, Math.min(2, Number.isFinite(value) ? value : 1))
+  try {
+    inputGain = clamp(Number(localStorage.getItem('mic-gain') ?? 1))
+    for (const [id,value] of Object.entries(JSON.parse(localStorage.getItem('speaker-levels') || '{}')))
+      volume[id] = clamp(value)
+    for (const id of JSON.parse(localStorage.getItem('muted-here') || '[]')) mutedLocally.add(id)
+  } catch {}
+  function amplify(stream, value) {
+    const source = ctx.createMediaStreamSource(stream)
+    const gain = ctx.createGain()
+    const output = ctx.createMediaStreamDestination()
+    gain.gain.value = value
+    source.connect(gain).connect(output)
+    return {
+      stream: output.stream,
+      set(value) { gain.gain.setTargetAtTime(value, ctx.currentTime, 0.012) },
+      close() {
+        source.disconnect()
+        gain.disconnect()
+        output.stream.getTracks().forEach(track => track.stop())
+      }
+    }
+  }
   const direct = () => mode === 'direct' || mode === 'local'
   const cfg = () =>
     mode === 'sfu' || mode === 'direct' ? { iceServers: [{ urls: 'stun:stun.cloudflare.com:3478' }] } : {}
+  let relayRequest, relayUntil = 0, preferRelay = false
+  async function configureRelay(pc) {
+    const tag = epoch
+    if (!relayRequest || Date.now() >= relayUntil) {
+      relayUntil = Date.now() + 20000
+      relayRequest = rpc({action:'turn'}).then(({iceServers,ttl}) => {
+        if (!iceServers?.[0]?.credential || !(ttl > 60)) throw Error('TURN — неполный ответ сервера')
+        if (tag === epoch) relayUntil = Date.now() + (ttl - 60) * 1000
+        return iceServers
+      })
+    }
+    let received = false
+    try {
+      const iceServers = await relayRequest
+      if (tag !== epoch || pc.signalingState === 'closed') return
+      received = true
+      pc.setConfiguration({...pc.getConfiguration?.(), iceServers, iceTransportPolicy:'relay'})
+      pc.relay = true
+      pc.onicecandidateerror = e => { pc.turnCode = Number(e.errorCode) || 0 }
+    } catch (e) {
+      pc.relayFailure = received ? 'TURN — настройка WebRTC (' + e.name + ')' : 'TURN — ' + e.message.slice(0,85)
+      if (!received && tag === epoch) relayUntil = Math.min(relayUntil, Date.now()+2500)
+    }
+  }
   function status() {
     const others = members.filter((u) => u.voice === room && u.id !== me)
     if (mode === 'sfu') {
       const inputs = others.filter((u) => u.pub?.mic)
       const count = inputs.filter((u) => peers.get(u.id + ':mic')?.connectionState === 'connected').length
       if (mic && peers.get('pub:mic')?.connectionState !== 'connected') return 'SFU · подключаем микрофон…'
-      return inputs.length ? 'SFU · аудиопотоки ' + count + ' из ' + inputs.length : 'SFU · ждём собеседников'
+      const route = [...peers.values()].some(p => p.relay && p.connectionState === 'connected') ? 'SFU · TURN TLS' : 'SFU'
+      return route + (inputs.length ? ' · аудиопотоки ' + count + ' из ' + inputs.length : ' · ждём собеседников')
     }
     if (!others.length) return 'Прямая связь · ждём друзей'
     const connected = others.filter((u) =>
@@ -97,10 +147,16 @@ const voice = (() => {
   function drop(key) {
     const pc = peers.get(key)
     clearTimeout(pc?.recovery)
+    pc?.cancelConnect?.()
     peers.delete(key)
     pc?.close()
     const o = outputs.get(key)
     o?.stop?.()
+    o?.gain?.close()
+    if (o?.receiver) {
+      o.receiver.pause()
+      o.receiver.srcObject = null
+    }
     if (o?.audio) {
       o.audio.pause()
       o.audio.srcObject = null
@@ -112,10 +168,14 @@ const voice = (() => {
   }
   function controls(notify = true) {
     if (mic) mic.getAudioTracks()[0].enabled = !silent()
+    if (capture) capture.stream.getAudioTracks()[0].enabled = !silent()
     for (const [key, o] of outputs)
       if (o.audio) {
-        o.audio.muted = deaf || room === 'afk'
-        o.audio.volume = volume[key.split(':')[0]] ?? 1
+        const id = key.split(':')[0]
+        o.audio.muted = deaf || room === 'afk' || mutedLocally.has(id)
+        const level = volume[id] ?? 1
+        if (o.gain) o.gain.set(level)
+        else o.audio.volume = Math.min(1, level)
       }
     if (room && notify) send({ type: 'audio', mute: !!silent(), deaf, live: !!screen })
     drawControls()
@@ -125,11 +185,11 @@ const voice = (() => {
       const ticket = crypto.randomUUID()
       const t = setTimeout(() => {
         pending.delete(ticket)
-        reject(Error('Нет ответа от медиасервера'))
+        reject(Error('Нет ответа от медиасервера (' + data.action + ')'))
       }, 18000)
       pending.set(ticket, (r) => {
         clearTimeout(t)
-        r.error ? reject(Error(r.error)) : resolve(r)
+        r.error ? reject(Error(data.action + ' — ' + r.error)) : resolve(r)
       })
       send({ ...data, type: 'rtc', ticket })
     })
@@ -141,7 +201,7 @@ const voice = (() => {
   async function gather(pc) {
     if (pc.iceGatheringState !== 'complete')
       await new Promise((resolve) => {
-        const t = setTimeout(resolve, 2400)
+        const t = setTimeout(resolve, pc.relay ? 8500 : 2400)
         pc.onicegatheringstatechange = () => {
           if (pc.iceGatheringState === 'complete') {
             clearTimeout(t)
@@ -149,16 +209,28 @@ const voice = (() => {
           }
         }
       })
+    if (pc.relay && pc.signalingState !== 'closed' && !/ typ relay\b/.test(pc.localDescription?.sdp || ''))
+      throw Error('TURN TLS 443 не выдал адрес для связи' + (pc.turnCode ? ' (ICE ' + pc.turnCode + ')' : ''))
     return pc.localDescription
   }
   const connect = (pc) =>
     new Promise((resolve, reject) => {
-      const t = setTimeout(() => reject(Error('Нет связи с медиасервером')), 14000)
-      function check() {
-        if (pc.connectionState === 'connected') {
-          clearTimeout(t)
+      const t = setTimeout(() => finish('Истекло время подключения к голосовому серверу (ICE)'), 16000)
+      function finish(error) {
+        clearTimeout(t)
+        pc.removeEventListener('connectionstatechange', check)
+        delete pc.cancelConnect
+        if (error) reject(Error((pc.relay ? 'TURN TLS 443 — ' : pc.relayFailure ? pc.relayFailure + '. ' : '') + error))
+        else {
+          if (pc.relay) preferRelay = true
           resolve()
         }
+      }
+      pc.cancelConnect = () => finish('Соединение закрыто')
+      function check() {
+        if (pc.connectionState === 'connected') finish()
+        else if (['failed','closed'].includes(pc.connectionState))
+          finish('Не удалось установить голосовое соединение (WebRTC, ICE ' + pc.iceConnectionState + ')')
       }
       pc.addEventListener('connectionstatechange', check)
       check()
@@ -177,7 +249,7 @@ const voice = (() => {
       if (id === 'pub') {
         if (!stream || sources[kind] !== stream) return
         try {
-          await publish(kind, stream, attempt)
+          await publish(kind, stream, attempt, !pc.relay)
         } catch {
           const next = peers.get(key)
           if (next && next.stream === stream && next.attempt === attempt) recoverMedia(key, next)
@@ -186,23 +258,23 @@ const voice = (() => {
         const u = person(id)
         if (u?.voice !== room || u.pub?.[kind]?.session !== pc.source) return
         if (kind === 'screen' && watch !== id) return
-        await subscribe(u, kind, attempt)
+        await subscribe(u, kind, attempt, !pc.relay)
       }
     }, 1500 * 2 ** (attempt - 1))
   }
-  function peer(key) {
+  function peer(key, config = cfg()) {
     drop(key)
-    const pc = new RTCPeerConnection(cfg())
+    const pc = new RTCPeerConnection(config)
     peers.set(key, pc)
     pc.onconnectionstatechange = () => {
       if (peers.get(key) !== pc) return
       if (mode === 'sfu') {
-        if (pc.connectionState === 'connected') {
+        if (pc.established && pc.connectionState === 'connected') {
           clearTimeout(pc.recovery)
           pc.recovery = null
           pc.attempt = 0
         }
-        if (pc.connectionState === 'failed') recoverMedia(key, pc)
+        if (pc.established && pc.connectionState === 'failed') recoverMedia(key, pc)
         updateStatus()
         return
       }
@@ -227,8 +299,15 @@ const voice = (() => {
       stream.addTrack(track)
       if (track.kind === 'audio') {
         const audio = new Audio()
-        audio.srcObject = new MediaStream([track])
-        outputs.set(key, { audio })
+        const raw = new MediaStream([track])
+        // Chromium needs the remote WebRTC track attached to a media element for playout.
+        const receiver = document.createElement('audio')
+        receiver.muted = true
+        receiver.srcObject = raw
+        receiver.play().catch(() => {})
+        const gain = ctx ? amplify(raw, volume[id] ?? 1) : null
+        audio.srcObject = gain?.stream ?? raw
+        outputs.set(key, { audio, gain, receiver })
         controls(false)
         audio.play().catch(() => toast('Нажми на страницу, чтобы включить звук'))
         if (kind === 'mic') meter(id, stream, key)
@@ -236,16 +315,18 @@ const voice = (() => {
       if (kind === 'screen' && watch === id) showVideo(stream, id)
     }
   }
-  async function publish(kind, stream, attempt = 0) {
+  async function publish(kind, stream, attempt = 0, relay = preferRelay) {
     if (mode === 'demo') return
     sources[kind] = stream
     if (direct()) {
       sync()
       return
     }
-    const pc = peer('pub:' + kind)
+    const pc = peer('pub:' + kind, relay ? { iceServers: [] } : cfg())
     pc.stream = stream
     pc.attempt = attempt
+    if (relay) await configureRelay(pc)
+    if (peers.get('pub:' + kind) !== pc) return
     const tx = stream.getTracks().map((t) => pc.addTransceiver(t, { direction: 'sendonly' }))
     await pc.setLocalDescription(await pc.createOffer())
     const sdp = await gather(pc)
@@ -253,24 +334,33 @@ const voice = (() => {
     const r = await rpc({ action: 'publish', sdp, kind, mids: tx.map((t) => t.mid) })
     await pc.setRemoteDescription(r.sdp)
     await connect(pc)
-    if (sources[kind] === stream && peers.get('pub:' + kind) === pc)
-      await rpc({ action: 'ready', kind, session: r.session })
+    if (sources[kind] !== stream || peers.get('pub:' + kind) !== pc) return
+    await rpc({ action: 'ready', kind, session: r.session })
+    if (pc.connectionState === 'failed') throw Error('Связь с голосовым сервером прервалась (ICE)')
+    pc.established = true
+    pc.attempt = 0
   }
-  async function subscribe(u, kind, attempt = 0) {
+  async function subscribe(u, kind, attempt = 0, relay = preferRelay) {
     const key = u.id + ':' + kind,
       source = u.pub[kind].session
     if (!attempt && peers.get(key)?.source === source) return
-    const pc = peer(key)
+    const pc = peer(key, relay ? { iceServers: [] } : cfg())
     pc.attempt = attempt
     pc.source = source
     receive(key, u.id, kind, pc)
     try {
+      if (relay) await configureRelay(pc)
+      if (peers.get(key) !== pc) return
       const r = await rpc({ action: 'watch', kind, to: u.id, source })
       if (peers.get(key) !== pc) return
       await pc.setRemoteDescription(r.sdp)
       await pc.setLocalDescription(await pc.createAnswer())
-      await rpc({ action: 'answer', kind, session: r.session, sdp: await gather(pc) })
+      const sdp = await gather(pc)
+      if (peers.get(key) !== pc) return
+      await rpc({ action: 'answer', kind, session: r.session, sdp })
       await connect(pc)
+      pc.established = true
+      pc.attempt = 0
     } catch (e) {
       if (peers.get(key) === pc) recoverMedia(key, pc)
     }
@@ -411,6 +501,8 @@ const voice = (() => {
   }
   function releaseMic() {
     const previous = mic
+    capture?.close()
+    capture = null
     mic = null
     delete sources.mic
     drop('self')
@@ -420,6 +512,8 @@ const voice = (() => {
   function stopTest() {
     sampleEpoch++
     drop('sample')
+    preview?.close()
+    preview = null
     sample?.getTracks().forEach((t) => t.stop())
     sample = null
   }
@@ -436,10 +530,14 @@ const voice = (() => {
       sample = stream
       remember(id)
       fault = ''
-      meter(me, stream, 'sample')
+      preview = amplify(stream, inputGain)
+      meter(me, preview.stream, 'sample')
       return true
     } catch (e) {
-      if (tag === sampleEpoch) fault = micError(e)
+      if (tag === sampleEpoch) {
+        stopTest()
+        fault = micError(e)
+      }
       return false
     }
   }
@@ -458,6 +556,8 @@ const voice = (() => {
       }
       releaseMic()
       mic = stream
+      wake()
+      capture = amplify(stream, inputGain)
       remember(id)
       if (enable) {
         mute = false
@@ -474,17 +574,31 @@ const voice = (() => {
         if (mic === stream) drawControls()
       }
       controls()
-      await publish('mic', stream)
+      try {
+        await publish('mic', capture.stream)
+      } catch (error) {
+        if (tag !== epoch || mic !== stream) return false
+        if (mode !== 'sfu') throw error
+        const retryRelay = !peers.get('pub:mic')?.relay
+        drop('pub:mic')
+        fault = retryRelay ? 'Пробуем TURN через TLS 443…' : 'Пробуем прямое подключение к SFU…'
+        drawControls()
+        await new Promise(resolve => setTimeout(resolve, 1200))
+        if (tag !== epoch || mic !== stream) return false
+        await publish('mic', capture.stream, 1, retryRelay)
+        if (tag !== epoch || mic !== stream) return false
+        fault = ''
+      }
       if (mic !== stream) return false
       try {
-        meter(me, stream, 'self')
+        meter(me, capture.stream, 'self')
       } catch {}
       return true
     } catch (e) {
       if (epoch === tag) {
         if (stream && stream === mic) releaseMic()
         fault = stream
-          ? 'Микрофон доступен, но передача звука не началась. Переподключись к комнате.'
+          ? 'Не удалось передать звук. ' + (e.name === 'Error' ? e.message.slice(0, 150) : 'Ошибка обработки звука (' + e.name + ')')
           : micError(e)
         controls()
         if (!modal.open && !mic) micDialog()
@@ -518,6 +632,8 @@ const voice = (() => {
   }
   function clear() {
     epoch++
+    relayRequest = null
+    preferRelay = false
     pendingMic = false
     fault = ''
     stopTest()
@@ -548,7 +664,13 @@ const voice = (() => {
     showVideo(screen, me)
     controls()
     try {
-      await publish('screen', screen)
+      try {
+        await publish('screen', stream)
+      } catch (error) {
+        if (tag !== epoch || screen !== stream) return
+        if (mode !== 'sfu') throw error
+        await publish('screen', stream, 1, !peers.get('pub:screen')?.relay)
+      }
     } catch (e) {
       if (screen === stream) stopScreen()
       throw e
@@ -632,8 +754,23 @@ const voice = (() => {
       else sync()
     },
     level(id, v) {
-      volume[id] = v
+      volume[id] = clamp(v)
+      try { localStorage.setItem('speaker-levels', JSON.stringify(volume)) } catch {}
       controls(false)
+    },
+    isMutedHere(id) { return mutedLocally.has(id) },
+    muteHere(id) {
+      if (mutedLocally.has(id)) mutedLocally.delete(id)
+      else mutedLocally.add(id)
+      try { localStorage.setItem('muted-here', JSON.stringify([...mutedLocally])) } catch {}
+      controls(false)
+    },
+    get gain() { return inputGain },
+    adjustMic(value) {
+      inputGain = clamp(value)
+      capture?.set(inputGain)
+      preview?.set(inputGain)
+      try { localStorage.setItem('mic-gain', String(inputGain)) } catch {}
     },
     get info() {
       return {

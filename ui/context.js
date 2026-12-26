@@ -10,6 +10,7 @@ document.addEventListener('contextmenu', event => {
   document.querySelector('#contextActions')?.remove()
   const field = event.target.closest('input:not([type=checkbox]):not([type=file]):not([type=range]), textarea')
   const message = event.target.closest('#chat article')
+  const memberButton = event.target.closest('[data-do="member"], [data-do="profile"].selfuser')
   const menu = document.createElement('div')
   menu.id = 'contextActions'
   menu.popover = 'auto'
@@ -24,7 +25,34 @@ document.addEventListener('contextmenu', event => {
     }
     menu.append(button)
   }
-  if (field && field.selectionStart !== null) {
+  if (memberButton) {
+    const id = memberButton.dataset.id || me
+    const u = person(id)
+    if (!u) return
+    const heading = document.createElement('strong')
+    heading.textContent = u.name
+    menu.append(heading)
+    if (id !== me) {
+      if (u.avatar) add('Открыть аватар', () => showAvatar(id))
+      add('Упомянуть', () => {
+        const text = (msg.value && !/\s$/.test(msg.value) ? ' ' : '') + '@' + u.name + ' '
+        if (msg.value.length + text.length > msg.maxLength) return toast('Сообщение слишком длинное')
+        msg.value += text
+        msg.oninput()
+        msg.focus()
+      })
+      menu.append(levelControl('Громкость', voice.info.volume[id] ?? 1, value => voice.level(id,value)))
+      add(voice.isMutedHere(id) ? 'Включить звук у меня' : 'Заглушить у меня', () => voice.muteHere(id))
+      if (u.live && u.voice && u.voice === my().voice) add('Смотреть эфир', () => {
+        voice.wake()
+        voice.watch(id)
+      })
+    } else {
+      menu.append(levelControl('Микрофон', voice.gain, voice.adjustMic))
+      add('Настроить микрофон', micDialog)
+    }
+    add('Открыть профиль', () => member(id))
+  } else if (field && field.selectionStart !== null) {
     const start = field.selectionStart, end = field.selectionEnd
     const focus = () => {
       field.focus()

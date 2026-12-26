@@ -1,0 +1,21 @@
+
+#write {position:relative}
+#suggestions {position:absolute;bottom:100%;left:18px;right:18px;max-height:min(38vh,300px);overflow:auto;padding:6px;border:1px solid #ffffff1f;border-radius:15px;background:#211e30;box-shadow:0 10px 32px #0006;z-index:6}
+#suggestions button {display:flex;align-items:center;gap:12px;padding:8px 12px;width:100%;border-radius:9px;text-align:left;overflow-wrap:anywhere}
+#suggestions button[aria-selected=true] {background:#7735b95e;color:#efe4ff}
+#suggestions button:hover {background:#ffffff16}
+.tag {display:inline;color:#d9baff;background:#994eee30;padding:0 4px;border-radius:5px;font-weight:600;overflow-wrap:anywhere}
+.tag:hover,.tag.mine {background:#8a2be2a6;color:white}
+article:has(.tag.mine) {background:#8a2be215;box-shadow:inset 3px 0 #b574ff}
+.portrait[open] {background:transparent;border:0;box-shadow:none;padding:0;max-width:96vw;max-height:96vh;width:fit-content;overflow:hidden}
+.portrait::backdrop {background:#05040bed}
+.portrait img {display:block;width:94vw;height:92vh;object-fit:contain;cursor:zoom-out}
+.portrait button {position:absolute;right:10px;top:10px;background:#191627df;border-radius:50%;color:white}
+.banner .zoomAvatar {position:absolute;left:15px;bottom:-29px;border-radius:50%;cursor:zoom-in;display:flex}
+.banner .zoomAvatar .avatar {position:relative;inset:auto}
+.zoomAvatar:hover {outline:3px solid #bf87ff}
+#nav .movable {cursor:grab;user-select:none}
+#nav .movingRoom {opacity:.45;cursor:grabbing}
+#nav .beforeRoom {box-shadow:inset 0 3px #be83ff}
+#nav .afterRoom {box-shadow:inset 0 -3px #be83ff}
+

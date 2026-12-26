@@ -23,6 +23,42 @@ const HOSTS: [&str; 2] = [
 const OFFLINE: &str = "Нет связи с сервером. Проверь подключение.";
 type Pipe = (u32, mpsc::Sender<String>);
 
+fn transport_error(err: &reqwest::Error) -> &'static str {
+    use std::error::Error;
+    if err.is_timeout() {
+        return "истекло время ожидания";
+    }
+    let mut source = err.source();
+    while let Some(cause) = source {
+        let detail = cause.to_string().to_lowercase();
+        if ["dns", "11001", "11004", "lookup address"]
+            .iter()
+            .any(|key| detail.contains(key))
+        {
+            return "DNS — адрес не найден";
+        }
+        if [
+            "certificate",
+            "сертифик",
+            "tls",
+            "schannel",
+            "0x8009",
+            "0x800b",
+        ]
+        .iter()
+        .any(|key| detail.contains(key))
+        {
+            return "ошибка защищённого соединения TLS";
+        }
+        source = cause.source();
+    }
+    if err.is_connect() {
+        "соединение не установлено"
+    } else {
+        "ответ прерван"
+    }
+}
+
 pub struct Network {
     client: Client,
     host: AtomicUsize,
@@ -50,6 +86,53 @@ impl Network {
     }
     fn cookie(&self) -> String {
         format!("yj={}", self.token.lock().unwrap())
+    }
+    async fn probe(&self, idx: usize) -> Result<Value, String> {
+        let origin = format!("https://{}", HOSTS[idx]);
+        let res = self
+            .client
+            .get(format!("{origin}/api/me"))
+            .header(header::COOKIE, self.cookie())
+            .header(header::ORIGIN, &origin)
+            .timeout(Duration::from_secs(18))
+            .send()
+            .await
+            .map_err(|e| transport_error(&e))?;
+        if !res.status().is_success() {
+            return Err(format!("HTTP {}", res.status().as_u16()));
+        }
+        let mut state: Value = res
+            .json()
+            .await
+            .map_err(|_| "неполный или неожиданный ответ")?;
+        if !state["mode"].is_string() {
+            return Err("нет данных сервера".into());
+        }
+        state["origin"] = json!(origin);
+        state["route"] = json!(idx);
+        Ok(state)
+    }
+
+    async fn connect_route(&self, first: usize) -> Result<Value, String> {
+        let primary = self.probe(first);
+        let backup = async {
+            tokio::time::sleep(Duration::from_millis(850)).await;
+            self.probe(1 - first).await
+        };
+        tokio::pin!(primary, backup);
+        let state = tokio::select! {
+            result = &mut primary => match result {
+                Ok(v) => v,
+                Err(a) => backup.await.map_err(|b|format!("{} — {a}\n{} — {b}", HOSTS[first], HOSTS[1-first]))?,
+            },
+            result = &mut backup => match result {
+                Ok(v) => v,
+                Err(b) => primary.await.map_err(|a|format!("{} — {a}\n{} — {b}", HOSTS[first], HOSTS[1-first]))?,
+            },
+        };
+        self.host
+            .store(state["route"].as_u64().unwrap() as usize, Ordering::Relaxed);
+        Ok(state)
     }
     pub async fn image(&self, path: &str) -> Option<(String, Vec<u8>)> {
         let id = path.strip_prefix("/api/img/")?;
@@ -101,72 +184,57 @@ pub async fn api(
     let first = preferred
         .filter(|i| *i < 2)
         .unwrap_or_else(|| net.host.load(Ordering::Relaxed));
-    for idx in [first, 1 - first]
-        .into_iter()
-        .take(if read { 2 } else { 1 })
-    {
-        let origin = format!("https://{}", HOSTS[idx]);
-        let url = format!("{}/api/{}", origin, path);
-        let req = if read {
-            net.client.get(url).timeout(Duration::from_secs(7))
-        } else if path == "upload" {
-            let bytes = STANDARD
-                .decode(data["bytes"].as_str().unwrap_or(""))
-                .map_err(|_| "Ошибка файла")?;
-            net.client
-                .post(url)
-                .header(header::CONTENT_TYPE, data["mime"].as_str().unwrap_or(""))
-                .body(bytes)
-        } else {
-            net.client.post(url).json(&data)
-        };
-        let res = match req
-            .header(header::ORIGIN, &origin)
-            .header(header::COOKIE, net.cookie())
-            .send()
-            .await
-        {
-            Ok(r) => r,
-            Err(_) => continue,
-        };
-        let ok = res.status().is_success();
-        let token = res
-            .headers()
-            .get(header::SET_COOKIE)
-            .and_then(|s| s.to_str().ok())
-            .and_then(|s| s.strip_prefix("yj="))
-            .and_then(|s| s.split(';').next())
-            .map(str::to_string);
-        let mut result = match res.json::<Value>().await {
-            Ok(v) => v,
-            Err(_) => continue,
-        };
-        if read && (!ok || !result["mode"].is_string()) {
-            continue;
-        }
-        if !ok {
-            return Err(result["error"].as_str().unwrap_or("Ошибка сервера").into());
-        }
-        if path == "auth" {
-            let value = token
-                .filter(|s| !s.is_empty())
-                .ok_or("Сервер не подтвердил вход")?;
-            vault()
-                .and_then(|v| v.set_password(&value))
-                .map_err(|_| "Не удалось сохранить сеанс Windows")?;
-            *net.token.lock().unwrap() = value;
-        } else if path == "logout" {
-            net.token.lock().unwrap().clear();
-            let _ = vault().and_then(|v| v.delete_credential());
-        }
-        if read {
-            net.host.store(idx, Ordering::Relaxed);
-            result["origin"] = json!(origin);
-            result["route"] = json!(idx);
-        }
-        return Ok(result);
+    if read {
+        return net.connect_route(first).await;
     }
-    Err(OFFLINE.into())
+    let origin = format!("https://{}", HOSTS[first]);
+    let url = format!("{}/api/{}", origin, path);
+    let req = if path == "upload" {
+        let bytes = STANDARD
+            .decode(data["bytes"].as_str().unwrap_or(""))
+            .map_err(|_| "Ошибка файла")?;
+        net.client
+            .post(url)
+            .header(header::CONTENT_TYPE, data["mime"].as_str().unwrap_or(""))
+            .body(bytes)
+    } else {
+        net.client.post(url).json(&data)
+    };
+    let res = req
+        .header(header::ORIGIN, &origin)
+        .header(header::COOKIE, net.cookie())
+        .send()
+        .await
+        .map_err(|e| format!("{} — {}", HOSTS[first], transport_error(&e)))?;
+    let ok = res.status().is_success();
+    let token = res
+        .headers()
+        .get(header::SET_COOKIE)
+        .and_then(|s| s.to_str().ok())
+        .and_then(|s| s.strip_prefix("yj="))
+        .and_then(|s| s.split(';').next())
+        .map(str::to_string);
+    let status = res.status();
+    let result = res
+        .json::<Value>()
+        .await
+        .map_err(|_| format!("{} — HTTP {status}, неожиданный ответ", HOSTS[first]))?;
+    if !ok {
+        return Err(result["error"].as_str().unwrap_or("Ошибка сервера").into());
+    }
+    if path == "auth" {
+        let value = token
+            .filter(|s| !s.is_empty())
+            .ok_or("Сервер не подтвердил вход")?;
+        vault()
+            .and_then(|v| v.set_password(&value))
+            .map_err(|_| "Не удалось сохранить сеанс Windows")?;
+        *net.token.lock().unwrap() = value;
+    } else if path == "logout" {
+        net.token.lock().unwrap().clear();
+        let _ = vault().and_then(|v| v.delete_credential());
+    }
+    Ok(result)
 }
 
 #[tauri::command]

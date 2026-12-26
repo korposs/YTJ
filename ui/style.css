@@ -1202,3 +1202,11 @@ input[type='checkbox'] {
 #contextActions button:hover, #contextActions button:focus-visible {
   background: #6326a3;
 }
+#contextActions strong {display:block;max-width:230px;overflow:hidden;text-overflow:ellipsis;padding:9px 12px;color:#d9c2ff}
+#contextActions .levelControl {width:224px;padding:8px 12px 12px;border-bottom:1px solid #ffffff17;margin-bottom:4px}
+#form .levelControl, #contextActions .levelControl { display:grid;grid-template-columns:1fr auto;align-items:center;gap:8px;font-size:13px;font-weight:550;color:#d8d2e7}
+.levelControl output {color:#c79bff;font-variant-numeric:tabular-nums}
+#form .levelControl input, #contextActions .levelControl input {width:100%;height:18px;grid-column:1/-1;padding:0;cursor:pointer;accent-color:#aa64ff}
+.changes {white-space:pre-wrap;overflow-wrap:anywhere}
+#updateStatus {font-size:14px;color:#d3afff}
+#updateStatus:empty {display:none}

@@ -5,8 +5,7 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Windows.Forms;
 
-// The local GNU build needs the WebView2 loader next to the executable.
-// MSVC builds on GitHub use the statically linked loader instead.
+// The launcher exits after starting Rust so an approved update can replace it.
 class Portable {
     static string Digest(Stream input) {
         using (var sha = SHA256.Create())
@@ -37,6 +36,14 @@ class Portable {
     [STAThread]
     static void Main() {
         try {
+            int previous;
+            if (int.TryParse(Environment.GetEnvironmentVariable("YTJ_WAIT_PID"), out previous)) {
+                try {
+                    using (var old = Process.GetProcessById(previous)) {
+                        if (!old.WaitForExit(15000)) throw new Exception("Закройте предыдущую версию через трей.");
+                    }
+                } catch (ArgumentException) { }
+            }
             string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "YopsToJmehel", "Portable", Assembly.GetExecutingAssembly().ManifestModule.ModuleVersionId.ToString("N"));
             Directory.CreateDirectory(folder);
@@ -44,13 +51,20 @@ class Portable {
             using (var mutex = new System.Threading.Mutex(false, @"Local\YopsToJmehelPortable040")) {
                 try { mutex.WaitOne(); } catch (System.Threading.AbandonedMutexException) {}
                 try {
+#if !STATIC_WEBVIEW
                     Materialize(folder, "WebView2-LICENSE.txt");
                     Materialize(folder, "WebView2-NOTICE.txt");
                     Materialize(folder, "WebView2Loader.dll");
+#endif
                     exe = Materialize(folder, "YopsToJmehel.exe");
                 } finally { mutex.ReleaseMutex(); }
             }
-            Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = folder, UseShellExecute = false });
+            var start = new ProcessStartInfo(exe) { WorkingDirectory = folder, UseShellExecute = false };
+            start.EnvironmentVariables.Remove("YTJ_WAIT_PID");
+            start.EnvironmentVariables["YTJ_LAUNCHER"] = Application.ExecutablePath;
+            using (var file = File.OpenRead(Application.ExecutablePath))
+                start.EnvironmentVariables["YTJ_LAUNCHER_HASH"] = Digest(file);
+            Process.Start(start);
         } catch (Exception e) {
             MessageBox.Show("Не удалось запустить приложение. " + e.Message, "YopsToJmehel");
         }

@@ -86,7 +86,7 @@ function drawNav() {
     `${admin() ? act('invite', 'Пригласить друзей', 'user-round-plus', '', 'invite') : ''}` +
     ['text', 'voice']
       .map((type) => {
-        const list = channels.filter((c) => c.type === type)
+        const list = type === 'voice' ? voiceOrder() : channels.filter((c) => c.type === type)
         return (
           `<div class="section"><button data-do="fold" data-id="${type}">${I(fold[type] ? 'chevron-right' : 'chevron-down', 15)}${type === 'text' ? 'Текстовые каналы' : 'Голосовые каналы'}</button>${admin() ? btn('channel', 'plus', 'Создать канал', type) : ''}</div>` +
           (fold[type]
@@ -109,6 +109,10 @@ function drawNav() {
       })
       .join('')
   $('#nav').scrollTop = saved
+  if (admin()) for (const b of roomNav.querySelectorAll('[data-do="voice"]')) {
+    b.classList.add('movable')
+    b.title = 'Перетащи, чтобы изменить порядок'
+  }
 }
 function drawMembers() {
   $('#right').innerHTML =
@@ -214,7 +218,7 @@ function drawChat(force = false) {
               `<article id="m${m.id}"><button data-do="member" data-id="${u.id}">${avatar(u, 42)}</button><div class="body">
  ${prev ? `<button class="quote" data-do="jump" data-id="${prev.id}">${I('reply', 14)} <b>${esc(person(prev.by)?.name)}</b> ${esc(prev.body.slice(0, 55) || 'Изображение')}</button>` : ''}
  <div class="line"><button class="name" style="color:${u.color}" data-do="member" data-id="${u.id}">${esc(u.name)}</button>${crown(u)}<time>${new Date(m.at).toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' })}</time>${m.pin ? I('pin', 14) : ''}</div>
- ${m.body ? `<div class="content">${esc(m.body)}</div>` : ''}${m.image ? `<button class="media" data-do="view" data-id="${m.id}"><img src="${esc(desktop.image(m.image))}" alt="Вложение"></button>` : ''}
+ ${m.body ? `<div class="content">${richText(m)}</div>` : ''}${m.image ? `<button class="media" data-do="view" data-id="${m.id}"><img src="${esc(desktop.image(m.image))}" alt="Вложение"></button>` : ''}
  <div class="reacts">${Object.entries(m.react)
    .filter(([, v]) => v.length)
    .map(
@@ -245,6 +249,7 @@ function draft() {
       : ''
 }
 function openChat(id) {
+  hideChoices()
   current = id
   unread[id] = 0
   query = ''
@@ -275,6 +280,7 @@ function receive(d) {
     const first = !my(),
       prior = my()?.voice
     ;({ me, members, channels, roles } = d)
+    sharedOrder = !!d.channelOrder
     otherVoice = d.otherVoice || ''
     if (my()?.voice || otherVoice || my()?.blocked) previousVoice = ''
     $('#gate').hidden = true
@@ -300,10 +306,14 @@ function receive(d) {
   } else if (d.type === 'message') {
     const list = (historyMap[d.ch] ??= []),
       idx = list.findIndex((m) => m.id === d.m.id)
-    if (idx < 0) list.push(d.m)
+    if (idx < 0) {
+      list.push(d.m)
+      desktopMessage(d)
+    }
     else list[idx] = d.m
     if (d.ch === current) drawChat(idx < 0 && d.m.by === me)
     else if (idx < 0) {
+      if (tagged(d.m)) toast('Вас упомянули в #' + channel(d.ch).name)
       unread[d.ch] = 1
       drawNav()
     }
@@ -473,11 +483,13 @@ async function start() {
     login(state.setup || !!invite)
   } catch (e) {
     $('#gate').innerHTML =
-      '<div class="card"><div class="cover"><img src="server.png" alt=""></div><div class="inner"><h2>YopsToJmehel</h2><p>Нет связи с сервером. Проверь подключение к интернету.</p>' +
+      '<div class="card"><div class="cover"><img src="server.png" alt=""></div><div class="inner"><h2>Нет связи с сервером</h2><p style="white-space:pre-line;overflow-wrap:anywhere">' +
+      esc(e.message) + '</p><p>Повторим через 15 секунд.</p>' +
       act('resume', 'Попробовать снова', '', '', 'primary') +
       act('route', 'Сменить адрес', 'signal', '', 'swap') +
       '</div></div>'
     addEventListener('online', () => location.reload(), { once: true })
+    setTimeout(() => location.reload(), 15000)
   }
 }
 async function upload(file) {
@@ -528,16 +540,32 @@ function profile() {
     },
   )
 }
+function levelControl(title, initial, apply) {
+  const label = document.createElement('label')
+  label.className = 'levelControl'
+  label.innerHTML = '<span></span><output></output><input type="range" min="0" max="200" step="1">'
+  label.querySelector('span').textContent = title
+  const range = label.querySelector('input')
+  const value = label.querySelector('output')
+  range.value = Math.round(initial * 100)
+  value.textContent = range.value + '%'
+  range.oninput = () => {
+    apply(Number(range.value) / 100)
+    value.textContent = range.value + '%'
+  }
+  range.ondblclick = () => { range.value = 100; range.oninput() }
+  return label
+}
 function member(id) {
   const u = person(id),
     r = role(u),
     canMod = admin() && u.id !== me && u.role !== 'owner' && (!admin(u) || my().role === 'owner')
   box(
     'Профиль',
-    `<div class="banner">${u.banner ? `<img src="${esc(desktop.image(u.banner))}">` : ''}${avatar(u, 68, true)}</div>
+    `<div class="banner">${u.banner ? `<img src="${esc(desktop.image(u.banner))}">` : ''}${u.avatar ? `<button type="button" class="zoomAvatar" data-do="portrait" data-id="${id}" aria-label="Открыть аватар">${avatar(u, 68, true)}</button>` : avatar(u,68,true)}</div>
  <h3 style="color:${u.color}">${esc(u.name)} ${crown(u)}</h3><span style="color:${r.color}">${esc(r.name)}</span><p>${esc(u.status)}</p><p>${esc(u.bio)}</p>
  ${id === me ? act('profile', 'Изменить профиль', 'pencil') : ''}
- ${u.voice && id !== me ? `<label>Громкость<input id="volume" type=range min=0 max=1 step=.01 value="${voice.info.volume[id] ?? 1}"></label>` : ''}
+ ${id !== me ? '<div id="volume"></div>' : ''}
  ${u.live && u.voice === my().voice ? act('watch', 'Смотреть эфир', 'monitor', id) : ''}
  ${canMod ? act('block', u.blocked ? 'Разрешить голос' : 'Отключить голос на сервере', 'mic-off', id) : ''}
  ${canMod && u.voice ? sel('Переместить в канал', 'move', [...channels.filter((c) => c.type === 'voice'), { id: '', name: 'Отключить от голоса' }], u.voice) : ''}
@@ -552,7 +580,7 @@ function member(id) {
      : ''
  }`,
   )
-  if ($('#volume')) $('#volume').oninput = (e) => voice.level(id, +e.target.value)
+  if ($('#volume')) $('#volume').append(levelControl('Громкость', voice.info.volume[id] ?? 1, v => voice.level(id, v)))
   for (const type of ['assign', 'move']) {
     const target = $('[name=' + type + ']')
     if (target)
@@ -572,7 +600,9 @@ function refreshMicDialog() {
   const active = input.active || input.testing
   const message = $('#micMessage')
   message.textContent = busy
-    ? 'Разреши доступ к микрофону в браузере.'
+    ? input.pending && input.active
+      ? input.fault || 'Подключаем микрофон к голосовому серверу…'
+      : 'Запрашиваем доступ к микрофону…'
     : input.fault ||
       (input.blocked
         ? 'Устройство временно не передаёт звук. Проверь кнопку на гарнитуре или выбери другой микрофон.'
@@ -620,6 +650,7 @@ function micDialog() {
     'Микрофон',
     '<div id="micControls"><p id="micMessage" role="status"></p><label>Устройство ввода<select id="micDevices"><option value="">Системный по умолчанию</option></select></label><small id="micHint" hidden>Браузер может скрывать список до получения разрешения.</small><progress max="100" value="0" id="micLevel" aria-label="Уровень микрофона" hidden></progress><p id="micNote"></p><button type="button" class="primary" id="micAction"></button></div>',
   )
+  $('#micLevel').before(levelControl('Громкость микрофона', voice.gain, voice.adjustMic))
   refreshMicDialog()
   loadInputs()
   $('#micAction').onclick = async () => {
@@ -650,6 +681,9 @@ function prefs() {
     'Настройки',
     act('profile', 'Мой профиль', 'user-round') +
       act('input', 'Микрофон и проверка звука', 'mic') +
+      act('updates', 'Обновления · ' + appVersion, 'monitor') +
+      '<label class="toggle">Уведомления Windows<input type="checkbox" id="notifications" ' +
+      (notificationsEnabled() ? 'checked' : '') + '></label>' +
       act('tray', 'Свернуть в трей', 'monitor') +
       act('route', 'Сменить адрес · ' + (desktop.route ? 'pages.dev' : 'workers.dev'), 'signal') +
       [
@@ -711,6 +745,7 @@ function drawSearch() {
   drawChat(true)
 }
 document.addEventListener('change', (e) => {
+  if (e.target.id === 'notifications') localStorage.setItem('notifications', String(e.target.checked))
   if (e.target.dataset.toggle) voice.toggle(e.target.dataset.toggle)
 })
 document.addEventListener('click', async (e) => {
@@ -721,6 +756,9 @@ document.addEventListener('click', async (e) => {
   const dismiss = () => document.body.classList.remove('rightOpen', 'leftOpen')
   try {
     switch (a) {
+      case 'updates':
+        checkUpdates(true)
+        break
       case 'tray':
         modal.close()
         await invoke('to_tray')
@@ -778,6 +816,9 @@ document.addEventListener('click', async (e) => {
         modal.close()
         break
       }
+      case 'portrait':
+        showAvatar(id)
+        break
       case 'member':
         member(id)
         break
@@ -949,6 +990,7 @@ $('#composer').onsubmit = (e) => {
   e.preventDefault()
   if (!connected || (!msg.value.trim() && !image)) return
   send({ type: 'post', ch: current, body: msg.value.trim(), image, reply: reply?.id })
+  hideChoices()
   msg.value = ''
   msg.style.height = 'auto'
   reply = null
@@ -962,5 +1004,5 @@ $('#composer').onsubmit = (e) => {
 modal.onclick = (e) => {
   if (e.target === modal) modal.close()
 }
-start()
+document.addEventListener('DOMContentLoaded', start, {once:true})
 

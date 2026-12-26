@@ -1,6 +1,6 @@
 [package]
 name = "yopstojmehel"
-version = "0.4.1"
+version = "0.5.1"
 edition = "2021"
 
 [features]
@@ -23,6 +23,15 @@ keyring = { version = "3", features = ["windows-native"] }
 webview2-com = "0.39"
 windows-core = "0.62"
 
+ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+sha2 = "0.10"
+semver = "1"
+tauri-winrt-notification = "0.7"
+windows-registry = "0.6"
+
 [profile.release]
 strip = true
 opt-level = 2
+
+
+
