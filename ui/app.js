@@ -187,12 +187,13 @@ function drawControls() {
 function topbar() {
   const c = channel(current)
   $('#top').innerHTML =
-    `${btn('menu', 'menu', 'Каналы', '', 'mobile')}<h1>${I('hash', 24)}${esc(c?.name)}</h1>${mode === 'demo' ? '<button class="badge" data-do="demo">Демо</button>' : ''}<div class="spacer"></div>${btn('pins', 'pin', 'Закреплённые', '', pins ? 'active' : '')}${btn('people', 'users', 'Участники')}<button class="find" data-do="search">${I('search', 17)}<span>Поиск</span></button>`
+    `${btn('menu', 'menu', 'Каналы', '', 'mobile')}<h1>${I('hash', 24)}${esc(c?.name)}</h1>${mode === 'demo' ? '<button class="badge" data-do="demo">Демо</button>' : ''}<div class="spacer"></div>${bellButton()}${btn('pins', 'pin', 'Закреплённые', '', pins ? 'active' : '')}${btn('people', 'users', 'Участники')}<button class="find" data-do="search">${I('search', 17)}<span>Поиск</span></button>`
 }
 function drawChat(force = false) {
+  drawPins()
   const end = log.scrollHeight - log.scrollTop - log.clientHeight < 110,
     old = log.scrollTop
-  const list = historyMap[current] || [],
+  const list = pins ? pinList() : (contextPage?.items || historyMap[current] || []),
     filtered = list.filter(
       (m) => (!pins || m.pin) && (!query || m.body.toLowerCase().includes(query.toLowerCase())),
     )
@@ -203,10 +204,11 @@ function drawChat(force = false) {
       : new Date(t).toLocaleDateString('ru', { day: 'numeric', month: 'long' })
   const empty = `<div class="empty"><div>${I('hash', 38)}</div><h2>${esc(channel(current)?.name)}</h2><p>Здесь пока тихо. Напиши первым!</p></div>`
   $('#chat').innerHTML =
-    `${full[current] ? act('older', 'Показать предыдущие', 'chevron-up', '', 'older') : ''}${pins || query ? `<div class="filter">${pins ? 'Закреплённые' : 'Поиск «' + esc(query) + '»'} ${btn('reset', 'x', 'Сбросить')}</div>` : ''}` +
+    `${full[current] && !contextPage && !pins && !query ? act('older', 'Показать предыдущие', 'chevron-up', '', 'older') : ''}${pins || query ? `<div class="filter">${pins ? 'Закреплённые' : 'Поиск «' + esc(query) + '»'} ${btn('reset', 'x', 'Сбросить')}</div>` : ''}` +
     (filtered.length
       ? filtered
-          .map((m) => {
+          .map((m,i) => {
+            const previous=filtered[i-1], compact=!pins && !query && previous?.by===m.by && m.at-previous.at<300000 && dayLabel(m.at)===dayLabel(previous.at)
             const u = person(m.by),
               day = dayLabel(m.at),
               prev = list.find((x) => x.id === m.reply),
@@ -215,7 +217,7 @@ function drawChat(force = false) {
             if (!u) return ''
             return (
               divider +
-              `<article id="m${m.id}"><button data-do="member" data-id="${u.id}">${avatar(u, 42)}</button><div class="body">
+              `<article id="m${m.id}" class="${compact?'compact':''}"><button data-do="member" data-id="${u.id}">${avatar(u, 42)}</button><div class="body">
  ${prev ? `<button class="quote" data-do="jump" data-id="${prev.id}">${I('reply', 14)} <b>${esc(person(prev.by)?.name)}</b> ${esc(prev.body.slice(0, 55) || 'Изображение')}</button>` : ''}
  <div class="line"><button class="name" style="color:${u.color}" data-do="member" data-id="${u.id}">${esc(u.name)}</button>${crown(u)}<time>${new Date(m.at).toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' })}</time>${m.pin ? I('pin', 14) : ''}</div>
  ${m.body ? `<div class="content">${richText(m)}</div>` : ''}${m.image ? `<button class="media" data-do="view" data-id="${m.id}"><img src="${esc(desktop.image(m.image))}" alt="Вложение"></button>` : ''}
@@ -249,6 +251,7 @@ function draft() {
       : ''
 }
 function openChat(id) {
+  contextPage=null;requestedPin=null
   hideChoices()
   current = id
   unread[id] = 0
@@ -272,6 +275,13 @@ function showVideo(stream, id) {
   $('#stage video').srcObject = stream
 }
 function receive(d) {
+  if(d.type==='ownerPanel') return renderPanel(d)
+  if(d.type==='pinContext'){
+    if(d.ch===current && d.id===requestedPin && pinList().some(m=>m.id===d.id)){
+      contextPage=d;requestedPin=null;drawChat();revealMessage(d.id)
+    }
+    return
+  }
   if (d.type === 'state') {
     if (me && d.me !== me) {
       location.reload()
@@ -281,6 +291,7 @@ function receive(d) {
       prior = my()?.voice
     ;({ me, members, channels, roles } = d)
     sharedOrder = !!d.channelOrder
+    for(const id of savedPins.keys()) if(!channel(id)) {savedPins.delete(id);pinCursor.delete(id)}
     otherVoice = d.otherVoice || ''
     if (my()?.voice || otherVoice || my()?.blocked) previousVoice = ''
     $('#gate').hidden = true
@@ -296,6 +307,9 @@ function receive(d) {
     if (reply) draft()
     if (!first) drawChat()
   } else if (d.type === 'history') {
+    if(!channel(d.ch))return
+    if(!d.before) setPins(d.ch,d.pinned||d.items.filter(m=>m.pin))
+    else for(const m of d.items) if(m.pin)syncPin(d.ch,m)
     const old = log.scrollHeight
     full[d.ch] = d.items.length === 80
     historyMap[d.ch] = d.before ? [...d.items, ...historyMap[d.ch]] : d.items
@@ -304,20 +318,22 @@ function receive(d) {
       if (d.before) log.scrollTop = log.scrollHeight - old
     }
   } else if (d.type === 'message') {
-    const list = (historyMap[d.ch] ??= []),
-      idx = list.findIndex((m) => m.id === d.m.id)
-    if (idx < 0) {
+    if(!channel(d.ch))return
+    const list = (historyMap[d.ch] ??= []), idx = list.findIndex(m=>m.id===d.m.id)
+    const fresh=idx<0 && (d.event==='post'||(!d.event && !d.m.pin && !Object.keys(d.m.react||{}).length))
+    syncPin(d.ch,d.m)
+    if(fresh){
       list.push(d.m)
-      desktopMessage(d)
-    }
-    else list[idx] = d.m
-    if (d.ch === current) drawChat(idx < 0 && d.m.by === me)
-    else if (idx < 0) {
-      if (tagged(d.m)) toast('Вас упомянули в #' + channel(d.ch).name)
+      newMessage(d)
+      if(d.ch===current && d.m.by===me){contextPage=null;requestedPin=null}
+    }else if(idx>=0)list[idx]=d.m
+    if(d.ch===current)drawChat(fresh && d.m.by===me)
+    else if(fresh){
       unread[d.ch] = 1
       drawNav()
     }
   } else if (d.type === 'deleted') {
+    syncPin(d.ch,{id:d.id,deleted:true})
     historyMap[d.ch] = (historyMap[d.ch] || []).filter((m) => m.id !== d.id)
     drawChat()
   } else if (d.type === 'invite')
@@ -680,10 +696,10 @@ function prefs() {
   box(
     'Настройки',
     act('profile', 'Мой профиль', 'user-round') +
+      act('notices','Уведомления','volume-2') +
+      (my().role==='owner'?act('ownerHub','Управление приложением','shield'):'') +
       act('input', 'Микрофон и проверка звука', 'mic') +
       act('updates', 'Обновления · ' + appVersion, 'monitor') +
-      '<label class="toggle">Уведомления Windows<input type="checkbox" id="notifications" ' +
-      (notificationsEnabled() ? 'checked' : '') + '></label>' +
       act('tray', 'Свернуть в трей', 'monitor') +
       act('route', 'Сменить адрес · ' + (desktop.route ? 'pages.dev' : 'workers.dev'), 'signal') +
       [
@@ -745,14 +761,13 @@ function drawSearch() {
   drawChat(true)
 }
 document.addEventListener('change', (e) => {
-  if (e.target.id === 'notifications') localStorage.setItem('notifications', String(e.target.checked))
   if (e.target.dataset.toggle) voice.toggle(e.target.dataset.toggle)
 })
 document.addEventListener('click', async (e) => {
   const b = e.target.closest('[data-do]')
   if (!b) return
   const { do: a, id, key } = b.dataset,
-    m = historyMap[current]?.find((m) => m.id === +id)
+    m = (contextPage?.items||historyMap[current])?.find((m) => m.id === +id) || pinList().find(m=>m.id===+id)
   const dismiss = () => document.body.classList.remove('rightOpen', 'leftOpen')
   try {
     switch (a) {
@@ -777,7 +792,7 @@ document.addEventListener('click', async (e) => {
               ? act('invite', 'Пригласить друзей', 'user-plus') +
                 act('channel', 'Создать канал', 'plus', 'text')
               : '') +
-            (my().role === 'owner' ? act('roles', 'Роли сервера', 'shield') : '') +
+            (my().role === 'owner' ? act('ownerHub','Управление приложением','shield') + act('roles', 'Роли сервера', 'shield') : '') +
             act('prefs', 'Настройки', 'settings'),
         )
         break
@@ -895,6 +910,7 @@ document.addEventListener('click', async (e) => {
         break
       case 'pins':
         query = ''
+        contextPage=null;requestedPin=null
         pins = !pins
         drawSearch()
         break
@@ -908,6 +924,7 @@ document.addEventListener('click', async (e) => {
           'Поиск в загруженных сообщениях',
           field('Текст', 'q', query, 'autofocus'),
           (d) => {
+            contextPage=null;requestedPin=null
             query = d.q
             pins = false
             drawSearch()

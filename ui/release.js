@@ -1,19 +1,6 @@
-let appVersion = '0.5.1'
-const notificationsEnabled = () => localStorage.getItem('notifications') !== 'false'
-const recentAlerts = new Map()
-function desktopMessage({ch, m}) {
-  if (!notificationsEnabled() || m.by === me || !channel(ch)) return
-  if (document.hasFocus() && document.visibilityState === 'visible' && current === ch) return
-  if (Math.abs(Date.now() - m.at) > 120000 || m.pin || Object.keys(m.react || {}).length) return
-  if (!tagged(m) && Date.now() - (recentAlerts.get(ch) || 0) < 3000) return
-  recentAlerts.set(ch, Date.now())
-  const name = person(m.by)?.name || 'Участник'
-  invoke('notify', {
-    title: (tagged(m) ? 'Вас упомянули · ' : '') + name + ' · #' + channel(ch).name,
-    body: (m.body || 'Изображение').slice(0, 170),
-    channel: ch,
-  }).catch(() => toast('Проверь разрешение на уведомления в Windows'))
-}
+let appVersion = '0.6.0'
+const notificationsEnabled = () => systemOn() && (noticeOn('messages') || noticeOn('tags'))
+
 window.__TAURI__.event.listen('notification-open', ({payload}) => {
   if (!connected || !channel(payload) || current === payload) return
   if (msg.value || image || reply || modal.open) return toast('Новое сообщение в #' + channel(payload).name)
@@ -28,56 +15,60 @@ window.__TAURI__.event.listen('hidden-to-tray', () => {
   }).then(() => localStorage.setItem('tray-hint','1')).catch(() => {})
 })
 
-let updateRequest
-let dismissedVersion
-async function checkUpdates(manual = false) {
-  if (manual) {
-    box('Обновления', '<p id="updateProgress">Проверяем GitHub…</p>')
+let updateRequest, installing=false
+const upgrade=document.createElement('div')
+upgrade.id='upgrade'
+upgrade.hidden=true
+$('main').prepend(upgrade)
+function showUpgrade(available) {
+  upgrade.hidden=!available || localStorage.getItem('dismissed-update')===available.version
+  if (upgrade.hidden) return
+  upgrade.innerHTML='<span>ВЕЛИКИЙ АДМИН ОБНОВИЛ ДО ВЕРСИИ '+esc(available.version)+'! СРОЧНО</span>'+
+    '<button type="button" class="installNow">ОБНОВЛЯТЬСЯ</button>'+btn('dismissUpgrade','x','Закрыть')
+  upgrade.querySelector('.icon').onclick=()=>{
+    localStorage.setItem('dismissed-update',available.version)
+    upgrade.hidden=true
   }
-  const progress = manual && $('#updateProgress')
+  upgrade.querySelector('.installNow').onclick=()=>installVersion(available)
+}
+async function installVersion(available) {
+  if(installing)return
+  if(voice.info.room && !confirm('Во время обновления звонок завершится. Продолжить?'))return
+  if((msg.value || image || reply) && !confirm('Черновик не сохранится при перезапуске. Обновить?'))return
+  installing=true
+  box('Версия '+available.version,'<p id="updateStatus">Скачиваем и проверяем обновление…</p>')
+  const cancel=e=>e.preventDefault()
+  modal.addEventListener('cancel',cancel)
+  modal.inert=true
   try {
-    updateRequest ??= invoke('check_update').finally(() => { updateRequest = null })
-    const { current, available } = await updateRequest
-    appVersion = current
-    if (manual && (!progress.isConnected || !modal.open)) return
-    if (!available) {
-      if (manual) progress.textContent = 'Установлена последняя версия · ' + current
-      return
-    }
-    if (!manual && (voice.info.room || modal.open || dismissedVersion === available.version || !document.hasFocus())) return
-    const inCall = !!voice.info.room
-    const notes = String(available.notes || '').slice(0, 900)
-    box('Версия ' + available.version,
-      '<p class="changes">' + esc(notes) + '</p>' +
-      (inCall ? '<p>Заверши звонок перед обновлением.</p>' : '<p>Приложение перезапустится. Сохрани незаконченные сообщения.</p>') +
-      '<div id="updateStatus" role="status"></div>' +
-      (inCall ? '' : '<button type="button" class="primary" id="updateInstall">Обновить сейчас</button>') +
-      act('close', 'Позже', '', '', 'swap'))
-    dismissedVersion = available.version
-    const install = $('#updateInstall')
-    if (!install) return
-    install.onclick = async () => {
-      if (voice.info.room) return
-      const status = $('#updateStatus')
-      const cancel = e => e.preventDefault()
-      modal.addEventListener('cancel', cancel)
-      modal.inert = true
-      install.disabled = true
-      status.textContent = 'Скачиваем и проверяем обновление…'
-      try {
-        await invoke('install_update', {version:available.version})
-      } catch (error) {
-        status.textContent = String(error)
-      } finally {
-        modal.inert = false
-        modal.removeEventListener('cancel', cancel)
-        install.disabled = false
-      }
-    }
-  } catch (error) {
-    if (progress) progress.textContent = String(error)
+    await invoke('install_update',{version:available.version})
+  } catch(error) {
+    box('Обновление не установлено','<p>'+esc(String(error))+'</p>'+act('updates','Повторить проверку','monitor'))
+  } finally {
+    installing=false
+    modal.inert=false
+    modal.removeEventListener('cancel',cancel)
   }
 }
-setTimeout(() => checkUpdates(), 5000)
-setInterval(() => checkUpdates(), 30 * 60 * 1000)
+async function checkUpdates(manual=false){
+  if(installing)return
+  if(manual)box('Обновления','<p id="updateProgress">Проверяем GitHub…</p>')
+  const progress=manual && $('#updateProgress')
+  try{
+    updateRequest ??= invoke('check_update').finally(()=>{updateRequest=null})
+    const {current,available}=await updateRequest
+    appVersion=current
+    showUpgrade(available)
+    if(!manual || !progress.isConnected || !modal.open)return
+    if(!available){progress.textContent='Установлена последняя версия · '+current;return}
+    const inCall=!!voice.info.room
+    box('Версия '+available.version,'<p class="changes">'+esc(available.notes || '')+'</p>'+
+      (inCall?'<p>Заверши звонок перед обновлением.</p>':'<button type="button" class="primary" id="updateInstall">Обновить сейчас</button>')+
+      act('close','Позже','','','swap'))
+    const b=$('#updateInstall')
+    if(b)b.onclick=()=>installVersion(available)
+  }catch(e){if(progress)progress.textContent=String(e)}
+}
+setTimeout(()=>checkUpdates(),5000)
+setInterval(()=>checkUpdates(),30*60*1000)
 

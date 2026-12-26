@@ -40,6 +40,7 @@ fn notify(
     key.set_string("DisplayName", "YopsToJmehel")
         .map_err(|e| e.to_string())?;
     tauri_winrt_notification::Toast::new(&id)
+        .sound(None)
         .title(&title.chars().take(100).collect::<String>())
         .text1(&body.chars().take(180).collect::<String>())
         .on_activated(move |_| {

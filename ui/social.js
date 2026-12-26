@@ -1,6 +1,6 @@
 function findMentions(body, users) {
   const found = []
-  const names = users.slice().sort((a,b) => b.name.length - a.name.length)
+  const names = [{id:'all',name:'all'}, ...users].sort((a,b) => b.name.length - a.name.length)
   for (const match of body.matchAll(/(?<![\p{L}\p{N}_@])@/gu)) {
     const start = match.index
     if (start < (found.at(-1)?.end || 0)) continue
@@ -18,11 +18,16 @@ function tags(m) {
   return m.mentions ?? (m.body?.includes('@') ? findMentions(m.body,members) : [])
 }
 function tagged(m) {
-  return tags(m).some(t => t.id === me)
+  return tags(m).some(t => t.id === me || t.id === 'all')
 }
 function richText(m) {
   let html = '', last = 0
   for (const {start,end,id} of tags(m)) {
+    if(id==='all') {
+      html+=esc(m.body.slice(last,start))+'<span class="tag mine" title="Все участники канала">@all</span>'
+      last=end
+      continue
+    }
     if (!person(id)) continue
     html += esc(m.body.slice(last,start)) + act('member',m.body.slice(start,end),'',id,'tag' + (id === me ? ' mine' : ''))
     last = end
@@ -68,9 +73,10 @@ function suggest() {
   const q = match[1].toLowerCase()
   choices = members.filter(u=>u.id!==me && u.name.toLowerCase().includes(q))
     .sort((a,b)=>Number(b.name.toLowerCase().startsWith(q))-Number(a.name.toLowerCase().startsWith(q)) || Number(!!b.online)-Number(!!a.online))
+  if ('all'.startsWith(q)) choices.push({id:'all',name:'all'})
   if (!choices.length) return
   selected = 0
-  picks.innerHTML = choices.map((u,i)=>'<button type="button" role="option" id="mention'+i+'">'+avatar(u,29,true)+'<span>'+esc(u.name)+'</span></button>').join('')
+  picks.innerHTML = choices.map((u,i)=>'<button type="button" role="option" id="mention'+i+'">'+(u.id==='all'?'@':avatar(u,29,true))+'<span>'+esc(u.id==='all'?'all · Все участники канала':u.name)+'</span></button>').join('')
   picks.hidden = false
   highlightChoice()
 }

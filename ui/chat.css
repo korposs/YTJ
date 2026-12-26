@@ -1,0 +1,45 @@
+#pinBar{flex:none;background:#2c203b;border-bottom:1px solid #bc89ff20}
+.pinned{display:flex;align-items:center;padding:8px 18px;gap:12px}
+.pinned>button:first-child{min-width:0;flex:1;display:grid;gap:2px;text-align:left;border-left:3px solid #bd7eff;padding:1px 12px}
+.pinned b{font-size:13px;font-weight:600;color:#cd9cff}
+.pinned span{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pinned>button:first-child:hover span{color:#e1c4ff}
+.backLatest{width:100%;display:flex;align-items:center;justify-content:center;gap:8px;font-size:13px;padding:7px;background:#412762}
+article.compact{padding-top:2px;padding-bottom:2px}
+article:has(+article.compact){padding-bottom:2px}
+article.compact>button:first-child{visibility:hidden;height:0;overflow:hidden}
+article.compact .line{display:none}
+article.compact .content{margin-top:0}
+article.compact .msgbar{top:-13px}
+.bell.muted{color:#d39cff}
+.channelMenu{margin:0;padding:7px;width:220px;border-radius:13px;background:#211d30;color:#f6f1ff;border:1px solid #ffffff1f;box-shadow:0 12px 40px #0007}
+.channelMenu strong{display:block;font-size:13px;padding:9px;color:#b9afcc;overflow-wrap:anywhere}
+.channelMenu button{width:100%}
+.channelMenu button:hover,.smallAction:hover,.hubTabs button:hover{background:#ffffff13}
+#modal:has(#ownerHub){width:min(670px,96vw)}
+#ownerHub{min-height:320px}
+.hubTabs,.infoRow,.userRow{display:flex;align-items:center;gap:10px}
+.hubTabs{gap:4px;border-bottom:1px solid #ffffff14;padding-bottom:10px;overflow:auto}
+.hubTabs button,.userRow button,.smallAction{font-size:13px;font-weight:600;padding:9px 11px;border-radius:9px;color:#ccc3db}
+.hubTabs .isActive,.smallAction{background:#8644d555;color:#ebd9ff}
+.hubTabs .icon{margin-left:auto;font-size:22px}
+.hubBody{padding-top:14px}
+.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.metrics>div{background:linear-gradient(140deg,#a24bf429,#7c5adc12);border:1px solid #ba83fb24;border-radius:13px;padding:14px 12px;display:grid;gap:4px}
+.metrics strong{font-size:23px}
+#ownerHub small,#noticeResult{display:block;color:#b1a7c7;font-size:12px}
+.hubBody h3{margin:20px 0 6px}
+.infoRow,.userRow{justify-content:space-between;font-size:14px;padding:12px 0;border-bottom:1px solid #ffffff0f}
+.infoRow span{color:#c4bad7}
+.infoRow b{text-align:right}
+.hubBody>small{margin-top:18px}
+.userRow>div{flex:1;min-width:0;overflow-wrap:anywhere}
+.userRow small{margin-top:3px}
+.userRow .danger{color:#ffa0b1;background:#e4557312}
+.userRow .danger:hover{background:#e4557330}
+#hubSearch{width:100%}
+#upgrade{flex:none;display:flex;align-items:center;justify-content:center;gap:7px;flex-wrap:wrap;padding:9px 38px 9px 16px;position:relative;font-size:13px;font-weight:800;text-align:center;background:linear-gradient(100deg,#5731af,#8a2be2,#b138a8);color:white}
+#upgrade .installNow{font-weight:900;text-decoration:underline;text-underline-offset:3px;color:white}
+#upgrade .icon{position:absolute;right:4px;top:50%;transform:translateY(-50%);color:white}
+@media(max-width:650px){.metrics{grid-template-columns:1fr 1fr}.userRow{flex-wrap:wrap}.userRow button,.hubTabs button{font-size:12px;padding:8px 6px}.pinned{padding:7px 10px}.hubTabs{flex-wrap:wrap}#modal:has(#ownerHub) #form{padding:16px}}
+
