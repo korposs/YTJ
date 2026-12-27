@@ -385,20 +385,21 @@ function pauseSession(reason) {
     '</div>'
 }
 function retryConnection() {
-  if (paused) return
+  if (paused||viaBrowser) return
   clearTimeout(retry)
   const wait = Math.min(15000, 1000 * 2 ** Math.min(attempts++, 4))
-  const text = navigator.onLine ? 'Восстанавливаем соединение…' : 'Нет сети. Ждём подключения…'
-  if (!my()) $('#gate').innerHTML = '<div class="card inner"><h2>YopsToJmehel</h2><p>' + text + '</p></div>'
+  const text = navigator.onLine ? (usePoll?'Пробуем резервный HTTPS…':'Восстанавливаем соединение…') : 'Нет сети. Ждём подключения…'
+  if (!my()) $('#gate').innerHTML = '<div class="card inner"><h2>YopsToJmehel</h2><p>' + text + '</p>'+netButtons()+'</div>'
   else if (attempts === 1) toast(text)
   retry = setTimeout(restore, wait)
 }
 async function restore() {
-  if (paused || connected || ws?.readyState === 0) return
+  if (viaBrowser || paused || connected || ws?.readyState === 0) return
   clearTimeout(retry)
   try {
     const state = await request('me')
-    if (paused || connected || ws?.readyState === 0) return
+    netReady(state)
+    if (viaBrowser || paused || connected || ws?.readyState === 0) return
     if (!state.me) return pauseSession('expired')
     if (me && me !== state.me) {
       location.reload()
@@ -407,17 +408,20 @@ async function restore() {
     mode = state.mode
     myLogin = state.login || ''
     connect()
-  } catch {
+  } catch (error) {
+    netLog('HTTPS · '+error.message)
     retryConnection()
   }
 }
 function connect() {
   clearTimeout(retry)
-  const socket = new DesktopSocket()
+  const socket = canPoll&&usePoll?new PollSocket():new DesktopSocket()
+  const started=Date.now(),kind=socket.isPoll?'HTTPS Long Polling':'WebSocket'
+  netLog(kind+' · подключение')
   ws = socket
   let awaitingPong = 0
   const heartbeat = setInterval(() => {
-    if (ws !== socket || !connected) return
+    if (socket.isPoll || ws !== socket || !connected) return
     if (awaitingPong && Date.now() - awaitingPong > 45000) {
       socket.close()
       return
@@ -429,7 +433,7 @@ function connect() {
   }, 12000)
   const firstState = setTimeout(() => {
     if (ws === socket && !connected) socket.close()
-  }, 15000)
+  }, socket.isPoll?20000:24000)
   socket.onmessage = (e) => {
     if (ws !== socket) return
     const data = JSON.parse(e.data)
@@ -438,6 +442,8 @@ function connect() {
     const refresh = ready && !!current
     if (ready) {
       clearTimeout(firstState)
+      netLog(kind+' · подключено за '+(Date.now()-started)+' мс')
+      if(socket.isPoll)toast('Подключено через резервный HTTPS')
       connected = true
     }
     receive(data)
@@ -455,11 +461,21 @@ function connect() {
     clearInterval(heartbeat)
     clearTimeout(firstState)
     if (ws !== socket) return
+    netLog(kind+' · закрыто · '+(e.code||'нет ответа')+' · '+Math.round((Date.now()-started)/1000)+' с')
+    if(e.code!==4001&&canPoll){
+      if(socket.isPoll)usePoll=false
+      else if(!connected||Date.now()-started<12000){usePoll=!connected||++shortDrops>=2}
+      else shortDrops=0
+    }
     connected = false
     if (voice.info.room && voice.info.room !== 'afk') previousVoice = voice.info.room
     voice.clear()
     drawControls()
     if (e.code === 4001) return pauseSession(e.reason)
+    if(usePoll&&!socket.isPoll){
+      if(typeof desktop!=='undefined')desktop.route=Number(localStorage.getItem('route'))===1?1:0
+      if(!paused&&!viaBrowser&&navigator.onLine!==false)return connect()
+    }
     retryConnection()
   }
 }
@@ -470,6 +486,7 @@ const request = desktop.request.bind(desktop)
 async function start() {
   try {
     const state = await request('me')
+    netReady(state)
     mode = state.mode
     myLogin = state.login || ''
     if (state.me) {
@@ -509,14 +526,15 @@ async function start() {
     }
     login(state.setup || !!invite)
   } catch (e) {
+    netLog('HTTPS · '+e.message)
     $('#gate').innerHTML =
       '<div class="card"><div class="cover"><img src="server.png" alt=""></div><div class="inner"><h2>Нет связи с сервером</h2><p style="white-space:pre-line;overflow-wrap:anywhere">' +
       esc(e.message) + '</p><p>Повторим через 15 секунд.</p>' +
-      act('resume', 'Попробовать снова', '', '', 'primary') +
+      act('resume', 'Попробовать снова', '', '', 'primary') + netButtons() +
       act('route', 'Сменить адрес', 'signal', '', 'swap') +
       '</div></div>'
     addEventListener('online', () => location.reload(), { once: true })
-    setTimeout(() => location.reload(), 15000)
+    setTimeout(() => {if(!viaBrowser&&!modal.open)location.reload()},15000)
   }
 }
 async function upload(file,chatMedia=false) {
@@ -710,6 +728,7 @@ function prefs() {
   box(
     'Настройки',
     settingsHead() + act('profile', 'Мой профиль', 'user-round') +
+      netButtons()+
       act('notices','Уведомления','volume-2') +
       (my().role==='owner'?act('ownerHub','Управление приложением','shield'):'') +
       act('input', 'Микрофон и проверка звука', 'mic') +
@@ -796,6 +815,8 @@ document.addEventListener('click', async (e) => {
       case 'route':
         desktop.change()
         break
+      case 'network82': return networkDialog()
+      case 'chromium82': return chromiumFallback(id)
       case 'resume':
         location.reload()
         break

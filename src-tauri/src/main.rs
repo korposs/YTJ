@@ -69,6 +69,7 @@ fn main() {
         )
         .manage(net.clone())
         .on_window_event(|window, event| {
+            if window.label()!="main"{return}
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window.hide().is_ok() {
                     api.prevent_close();
@@ -144,6 +145,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            network::browser_fallback,
             integration::windows_integration,
             network::api,
             network::socket,

@@ -27,7 +27,7 @@ fn public_answers(doc: &Value) -> Vec<std::net::SocketAddr> {
     if doc["Status"] != 0 || doc["TC"] == true {
         return vec![];
     }
-    doc["Answer"]
+    let mut addrs: Vec<std::net::SocketAddr> = doc["Answer"]
         .as_array()
         .into_iter()
         .flatten()
@@ -44,7 +44,24 @@ fn public_answers(doc: &Value) -> Vec<std::net::SocketAddr> {
         })
         .take(2)
         .map(|ip| std::net::SocketAddr::new(ip.into(), 443))
-        .collect()
+        .collect();
+    for a in doc["Answer"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|a| a["type"] == 28)
+        .take(4)
+    {
+        if let Some(ip) = a["data"]
+            .as_str()
+            .and_then(|v| v.parse::<std::net::Ipv6Addr>().ok())
+        {
+            if ip.octets()[0] & 0xe0 == 0x20 && ip.segments()[0..2] != [0x2001, 0xdb8] {
+                addrs.push(std::net::SocketAddr::new(ip.into(), 443));
+            }
+        }
+    }
+    addrs
 }
 
 fn transport_error(err: &reqwest::Error) -> &'static str {
@@ -133,31 +150,51 @@ impl Network {
             .timeout(Duration::from_secs(5))
             .build()
             .map_err(|_| OFFLINE)?;
-        let answer: Value = dns
-            .get(format!("https://dns.google/resolve?name={host}&type=A"))
-            .send()
-            .await
-            .and_then(|res| res.error_for_status())
-            .map_err(|_| "DNS через HTTPS недоступен")?
-            .json()
-            .await
-            .map_err(|_| OFFLINE)?;
+        let query = |kind: &'static str| {
+            let req = dns.get(format!(
+                "https://dns.google/resolve?name={host}&type={kind}"
+            ));
+            async move {
+                let res = req.send().await.ok()?.error_for_status().ok()?;
+                Some(public_answers(&res.json::<Value>().await.ok()?))
+            }
+        };
+        let (v4, v6) = tokio::join!(query("A"), query("AAAA"));
+        if v4.is_none() && v6.is_none() {
+            return Err("DNS через HTTPS недоступен".into());
+        }
+        let (v4, v6) = (v4.unwrap_or_default(), v6.unwrap_or_default());
+        let mut probes = futures_util::stream::FuturesUnordered::new();
+        for (i, addr) in (0..4)
+            .flat_map(|i| [v4.get(i), v6.get(i)])
+            .flatten()
+            .copied()
+            .enumerate()
+        {
+            probes.push(async move {
+                tokio::time::sleep(Duration::from_millis(i as u64 * 450)).await;
+                let client = Client::builder()
+                    .redirect(reqwest::redirect::Policy::none())
+                    .timeout(Duration::from_secs(14))
+                    .resolve(host, addr)
+                    .build()
+                    .map_err(|_| OFFLINE.to_string())?;
+                let state = timeout(Duration::from_secs(8), self.check_host(idx, &client))
+                    .await
+                    .map_err(|_| "тайм-аут HTTPS".to_string())??;
+                Ok::<_, String>((state, client, addr))
+            });
+        }
         let mut last = "Нет адресов DNS".to_string();
-        for addr in public_answers(&answer) {
-            let client = Client::builder()
-                .redirect(reqwest::redirect::Policy::none())
-                .timeout(Duration::from_secs(14))
-                .resolve(host, addr)
-                .build()
-                .map_err(|_| OFFLINE)?;
-            match timeout(Duration::from_secs(6), self.check_host(idx, &client)).await {
-                Ok(Ok(mut state)) => {
+        while let Some(result) = probes.next().await {
+            match result {
+                Ok((mut state, client, addr)) => {
                     self.routes.lock().unwrap()[idx] = Some((client, addr));
                     state["secureDns"] = json!(true);
+                    state["family"] = json!(if addr.is_ipv6() { "IPv6" } else { "IPv4" });
                     return Ok(state);
                 }
-                Ok(Err(err)) => last = err,
-                Err(_) => last = "тайм-аут HTTPS".into(),
+                Err(e) => last = e,
             }
         }
         Err(last)
@@ -286,7 +323,7 @@ pub async fn api(
     let read = path == "me";
     if !matches!(
         path.as_str(),
-        "me" | "auth" | "profile" | "recovery" | "upload" | "logout"
+        "me" | "auth" | "profile" | "recovery" | "upload" | "logout" | "poll"
     ) {
         return Err("Недоступный запрос".into());
     }
@@ -309,7 +346,17 @@ pub async fn api(
             .header(header::CONTENT_TYPE, data["mime"].as_str().unwrap_or(""))
             .body(bytes)
     } else {
-        net.route(first).0.post(url).json(&data)
+        net.route(first)
+            .0
+            .post(url)
+            .timeout(Duration::from_secs(
+                if path == "poll" && data["op"] == "read" {
+                    32
+                } else {
+                    14
+                },
+            ))
+            .json(&data)
     };
     let res = req
         .header(header::ORIGIN, &origin)
@@ -383,7 +430,7 @@ pub async fn socket(
         .insert("Cookie", net.cookie().parse().map_err(|_| OFFLINE)?);
     let (tx, mut rx) = mpsc::channel::<String>(256);
     *net.socket.lock().unwrap() = Some((id, tx));
-    let connection = timeout(Duration::from_secs(11), async move {
+    let connection = timeout(Duration::from_secs(21), async move {
         if let Some(addr) = address {
             let stream = tokio::net::TcpStream::connect(addr).await?;
             tokio_tungstenite::client_async_tls(request, stream).await
@@ -411,9 +458,43 @@ pub async fn socket(
     disconnect(net, id);
     Ok(())
 }
+// The fallback is a remote web client. Do not copy the native keyring cookie to it.
+#[tauri::command]
+pub async fn browser_fallback(app: tauri::AppHandle, route: usize) -> Result<(), String> {
+    use tauri::Manager;
+    let host = *HOSTS.get(route).ok_or("Неизвестный адрес")?;
+    let label = format!("browser-{route}");
+    if let Some(w) = app.get_webview_window(&label) {
+        let _ = w.show();
+        let _ = w.unminimize();
+        return w.set_focus().map_err(|e| e.to_string());
+    }
+    let url = format!("https://{host}/").parse().map_err(|_| OFFLINE)?;
+    tauri::WebviewWindowBuilder::new(&app, label, tauri::WebviewUrl::External(url))
+        .on_navigation(move |url| {
+            url.scheme() == "https"
+                && url.host_str() == Some(host)
+                && url.port_or_known_default() == Some(443)
+        })
+        .title(format!("YTJ · WebView2 · {host}"))
+        .inner_size(1150., 760.)
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
 #[cfg(test)]
 mod dns_tests {
     use super::*;
+    #[test]
+    fn accepts_global_ipv6() {
+        let d = json!({"Status":0,"Answer":[{"type":28,"data":"::1"},{"type":28,"data":"fd00::1"},{"type":28,"data":"2606:4700::1"}]});
+        assert_eq!(
+            public_answers(&d),
+            vec!["[2606:4700::1]:443"
+                .parse::<std::net::SocketAddr>()
+                .unwrap()]
+        );
+    }
     #[test]
     fn only_public_a_records() {
         let mut d = json!({"Status":0,"Answer":[{"type":1,"data":"127.0.0.1"},{"type":1,"data":"192.168.1.1"},{"type":5,"data":"1.1.1.1"},{"type":1,"data":"104.16.0.1"}]});
