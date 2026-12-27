@@ -18,13 +18,18 @@ function tags(m) {
   return m.mentions ?? (m.body?.includes('@') ? findMentions(m.body,members) : [])
 }
 function tagged(m) {
-  return tags(m).some(t => t.id === me || t.id === 'all')
+  return tags(m).some(t => t.id === me || t.id === 'all' || (t.id.startsWith('role:') && t.id.slice(5)===my()?.role))
 }
 function richText(m) {
   let html = '', last = 0
   for (const {start,end,id} of tags(m)) {
     if(id==='all') {
       html+=esc(m.body.slice(last,start))+'<span class="tag mine" title="Все участники канала">@all</span>'
+      last=end
+      continue
+    }
+    if(id.startsWith('role:')){
+      html+=esc(m.body.slice(last,start))+'<span class="tag '+(id.slice(5)===my()?.role?'mine':'')+'">'+esc(m.body.slice(start,end))+'</span>'
       last=end
       continue
     }
@@ -74,9 +79,10 @@ function suggest() {
   choices = members.filter(u=>u.id!==me && u.name.toLowerCase().includes(q))
     .sort((a,b)=>Number(b.name.toLowerCase().startsWith(q))-Number(a.name.toLowerCase().startsWith(q)) || Number(!!b.online)-Number(!!a.online))
   if ('all'.startsWith(q)) choices.push({id:'all',name:'all'})
+  if(year8)choices.push(...roles.filter(r=>r.name.toLowerCase().includes(q)).map(r=>({name:r.name,id:'role:'+r.id,isRole:true})))
   if (!choices.length) return
   selected = 0
-  picks.innerHTML = choices.map((u,i)=>'<button type="button" role="option" id="mention'+i+'">'+(u.id==='all'?'@':avatar(u,29,true))+'<span>'+esc(u.id==='all'?'all · Все участники канала':u.name)+'</span></button>').join('')
+  picks.innerHTML = choices.map((u,i)=>'<button type="button" role="option" id="mention'+i+'">'+(u.isRole?'@':u.id==='all'?'@':avatar(u,29,true))+'<span>'+esc(u.isRole?u.name+' · Роль':u.id==='all'?'all · Все участники канала':u.name)+'</span></button>').join('')
   picks.hidden = false
   highlightChoice()
 }

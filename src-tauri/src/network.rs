@@ -180,7 +180,7 @@ pub async fn api(
     let read = path == "me";
     if !matches!(
         path.as_str(),
-        "me" | "auth" | "profile" | "upload" | "logout"
+        "me" | "auth" | "profile" | "recovery" | "upload" | "logout"
     ) {
         return Err("Недоступный запрос".into());
     }

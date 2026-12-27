@@ -132,6 +132,8 @@ function settingsLayout(){
   Array.from(nav.children).forEach((b,i)=>b.onclick=()=>select(i))
   // Keep the existing microphone shortcut available on the first screen as well.
   pages[0].querySelector('[data-do=profile]')?.insertAdjacentHTML('afterend',act('input','Микрофон и проверка звука','mic'))
+  if(year8)pages[0].insertAdjacentHTML('beforeend',act('progress8','Статистика и достижения','signal')+act('recovery8','Резервный код для входа','lock'))
+  windowsSettings(pages[0])
   select(0)
   pages[1].querySelectorAll('[data-sound]').forEach(button=>button.onclick=()=>{
     const [device,value]=button.dataset.sound.split('-')
@@ -162,6 +164,7 @@ function accessDialog(id){
   toggle.onchange()
 }
 function trafficPanel(root,t){
+  if(year8)root.insertAdjacentHTML('beforeend','<h3>Трафик по данным Cloudflare</h3>'+act('billing','Запросить расход за месяц','signal')+'<p id="billResult">Данные расчётного периода по всему аккаунту. Возможна задержка.</p>')
   const used=t.bytes/1e9
   root.insertAdjacentHTML('beforeend','<h3>Голос и эфиры · '+esc(t.month)+' UTC</h3><div class="infoRow"><strong>'+used.toFixed(3)+' из '+t.gb+' ГБ</strong><span>'+Math.round(used/t.gb*100)+'%</span></div><progress max="'+t.gb+'" value="'+used+'"></progress><small>Оценка по принятым аудио и видео с обновлённых клиентов. Без истории до обновления, служебных пакетов и отдельного учёта TURN. Сверяй с Cloudflare.</small><div class="infoRow">'+field('Ориентир в ГБ','limitGB',t.gb,'type="number" min="1" max="100000"')+act('budget','Сохранить','','','smallAction')+'</div>')
 }
@@ -187,9 +190,7 @@ function extraPanel(root,d){
     preview()
     return
   }
-  const {rows,table,page,more}=d.records
-  const names={members:'Участники',channels:'Каналы',messages:'Сообщения',media:'Вложения'}
-  root.innerHTML='<div class="hubTabs">'+Object.entries(names).map(([k,label])=>act('records',label,'',k,k===table?'isActive':'')).join('')+'</div><small>Только чтение · без паролей и ключей · до 20 записей на страницу</small><div class="db">'+(rows.map(row=>'<dl>'+Object.entries(row).map(([k,v])=>'<dt>'+esc(k)+'</dt><dd>'+esc(Array.isArray(v)?v.join(', '):v)+'</dd>').join('')+'</dl>').join('')||'Пока пусто')+'</div><div class="infoRow">'+(page?act('page','Назад','',String(page-1),'smallAction'):'')+' Страница '+(page+1)+(more?act('page','Далее','',String(page+1),'smallAction'):'')+'</div>'
+  drawRecords(root,d)
 }
 function noticeColors(){
   return {ink:$('.noticePalette [name=ink]').value,background:$('.noticePalette [name=background]').value}
@@ -290,23 +291,6 @@ document.addEventListener('click',async e=>{
   }
 })
 let pasteEpoch=0
-document.addEventListener('paste',async e=>{
-  if(!connected || modal.open || (e.target!==msg && e.target.closest('input,textarea,[contenteditable]')))return
-  const file=Array.from(e.clipboardData?.files||[]).find(f=>/^(audio|video|image)\//.test(f.type))
-  if(!file)return
-  e.preventDefault()
-  const dest=current, epoch=++pasteEpoch
-  try{
-    toast('Загружаем вложение…')
-    const src=await upload(file,true)
-    if(current!==dest||epoch!==pasteEpoch)return
-    draftKind=file.type.split('/')[0]
-    image=src
-    draft()
-    msg.focus()
-    toast('Вложение добавлено')
-  }catch(err){toast(err.message)}
-})
 let pinHeld=false,frame=0
 function holdPin(){pinHeld=true}
 function releasePin(){pinHeld=false;updateNearest()}
@@ -358,15 +342,6 @@ const mediaUrl=path=>nativeClient?desktop.image(path):path
 function mediaPreview(path,kind){
   if(kind==='audio'||kind==='video')return '<span class="clip">'+I(kind==='audio'?'volume-2':'monitor')+(kind==='audio'?'Аудио':'Видео')+' · Открыть</span>'
   return '<img src="'+esc(mediaUrl(path))+'" alt="Вложение">'
-}
-function showAttachment(m){
-  if(!m?.image)return
-  const src=esc(mediaUrl(m.image))
-  const kind=m.mediaKind
-  if(kind!=='video' && kind!=='audio')return box('Изображение','<img class="large" src="'+src+'">')
-  box(kind==='video'?'Видео':'Аудио','<'+kind+' class="playback" src="'+src+'" controls autoplay playsinline></'+kind+'>')
-  const player=$('.playback')
-  modal.addEventListener('close',()=>{player.pause();player.removeAttribute('src');player.load()},{once:true})
 }
 function viewerList(id){
   const watchers=(person(id)?.viewers||[]).map(person).filter(Boolean)

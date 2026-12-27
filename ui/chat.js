@@ -191,6 +191,7 @@ function renderPanel(data=panelData) {
         return '<div class="userRow">'+avatar(u,34,true)+'<div><b>'+esc(u.name)+'</b><small>'+esc(role(u).name)+' · сеансов '+count+(u.voice?' · '+esc(channel(u.voice)?.name):'')+'</small></div>'+
           (count&&u.id!==me?act('endSessions','Завершить сеансы','',u.id,'danger'):'')+(data.records && u.id!==me?btn('removeAccount','trash','Удалить аккаунт',u.id,'red'):'')+'</div>'
       }).join('')||'<p>Никого не нашли</p>'
+      localPager($('#hubUsers'),'.userRow')
     }
     $('#hubSearch').oninput=filter
     filter()
@@ -199,6 +200,7 @@ function renderPanel(data=panelData) {
     data.invites.map(({code,expires})=>'<div class="userRow"><div><b>…'+esc(code.slice(-8))+'</b><small>До '+new Date(expires).toLocaleString('ru')+'</small></div>'+act('hubCopy','Копировать','',code,'smallAction')+act('hubRevoke','Отозвать','',code,'danger')+'</div>').join('')+
     '<p>Каждая ссылка действует 48 часов и подходит для одной регистрации.</p>'
   }
+  if(panelTab==='invites')localPager(body,'.userRow')
   $('#ownerHub [data-do="hubRefresh"]').textContent='↻'
 }
 modal.addEventListener('close',()=>{if(!panelOpen())panelData=null})

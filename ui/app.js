@@ -95,7 +95,7 @@ function drawNav() {
                 .map((c) => {
                   const group = members.filter((u) => u.voice === c.id)
                   return (
-                    `<button data-do="${type}" data-id="${c.id}" class="chan ${c.id === current ? 'selected' : ''} ${my().voice === c.id ? 'joined' : ''}">${I(type === 'text' ? 'hash' : c.id === 'afk' ? 'moon' : 'volume-2')}<span>${esc(c.name)}</span>${c.role || c.private ? I('lock', 14) : ''}${group.length ? `<small>${group.length}</small>` : unread[c.id] ? '<b class="new"></b>' : ''}</button>` +
+                    `<button data-do="${type}" data-id="${c.id}" class="chan ${c.id === current ? 'selected' : ''} ${my().voice === c.id ? 'joined' : ''}">${I(type === 'text' ? 'hash' : c.id === 'afk' ? 'moon' : 'volume-2')}<span>${esc(c.name)}</span>${roomClock(c)}${c.role || c.private ? I('lock', 14) : ''}${group.length ? `<small>${group.length}</small>` : unread[c.id] ? '<b class="new"></b>' : ''}</button>` +
                     group
                       .map(
                         (u) =>
@@ -191,7 +191,7 @@ function drawControls() {
 function topbar() {
   const c = channel(current)
   $('#top').innerHTML =
-    `${btn('menu', 'menu', 'Каналы', '', 'mobile')}<h1>${I('hash', 24)}${esc(c?.name)}</h1>${mode === 'demo' ? '<button class="badge" data-do="demo">Демо</button>' : ''}<div class="spacer"></div>${bellButton()}${btn('pins', 'pin', 'Закреплённые', '', pins ? 'active' : '')}${btn('people', 'users', 'Участники')}<button class="find" data-do="search">${I('search', 17)}<span>Поиск</span></button>`
+    `${btn('menu', 'menu', 'Каналы', '', 'mobile')}<h1>${I('hash', 24)}${esc(c?.name)}</h1>${mode === 'demo' ? '<button class="badge" data-do="demo">Демо</button>' : ''}<div class="spacer"></div>${year8?btn('gallery8','image','Галерея медиа'):''}${bellButton()}${btn('pins', 'pin', 'Закреплённые', '', pins ? 'active' : '')}${btn('people', 'users', 'Участники')}<button class="find" data-do="search">${I('search', 17)}<span>Поиск</span></button>`
 }
 function drawChat(force = false) {
   drawPins()
@@ -224,7 +224,7 @@ function drawChat(force = false) {
               `<article id="m${m.id}" class="${compact?'compact':''}"><button data-do="member" data-id="${u.id}">${avatar(u, 42)}</button><div class="body">
  ${prev ? `<button class="quote" data-do="jump" data-id="${prev.id}">${I('reply', 14)} <b>${esc(person(prev.by)?.name)}</b> ${esc(prev.body.slice(0, 55) || 'Изображение')}</button>` : ''}
  <div class="line"><button class="name" data-do="member" data-id="${u.id}" ${nickAttributes(u,1)}>${esc(u.name)}</button>${crown(u)}<time>${new Date(m.at).toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' })}</time>${m.pin ? I('pin', 14) : ''}</div>
- ${m.body ? `<div class="content">${richText(m)}</div>` : ''}${m.image ? `<button class="media" data-do="view" data-id="${m.id}">${mediaPreview(m.image,m.mediaKind)}</button>` : ''}
+ ${m.body ? `<div class="content">${richText(m)}</div>` : ''}${m.edited?'<small class="edited8">'+(m.editedBy!==m.by?'изменено владельцем':'изменено')+'</small>':''}${m.image?attachmentButtons(m):''}
  <div class="reacts">${Object.entries(m.react)
    .filter(([, v]) => v.length)
    .map(
@@ -234,7 +234,7 @@ function drawChat(force = false) {
    .join(
      '',
    )}${Object.values(m.react).some((v) => v.length) ? btn('react', iconSmile, 'Ещё реакция', m.id) : ''}</div>
- </div><div class="msgbar">${btn('react', iconSmile, 'Реакция', m.id)}${btn('reply', 'reply', 'Ответить', m.id)}${!m.pin || admin() || m.pinnedBy===me ? btn('pin', 'pin', m.pin?'Открепить':'Закрепить', m.id) : ''}${me === u.id || admin() ? btn('delete', 'trash', 'Удалить', m.id) : ''}</div></article>`
+ </div><div class="msgbar">${year8&&m.by===me?btn('editPost','pencil','Изменить',m.id):''}${btn('react', iconSmile, 'Реакция', m.id)}${btn('reply', 'reply', 'Ответить', m.id)}${!m.pin || admin() || m.pinnedBy===me ? btn('pin', 'pin', m.pin?'Открепить':'Закрепить', m.id) : ''}${me === u.id || admin() ? btn('delete', 'trash', 'Удалить', m.id) : ''}</div></article>`
             )
           })
           .join('')
@@ -249,13 +249,9 @@ function drawChat(force = false) {
   refreshJump()
   msg.placeholder = 'Написать в #' + (channel(current)?.name || '')
 }
-function draft() {
-  $('#draft').innerHTML =
-    reply || image
-      ? `${image ? mediaPreview(image,draftKind) : ''}${reply ? 'Ответ для ' + esc(person(reply.by)?.name) : ''}${btn('undraft', 'x', 'Сбросить')}`
-      : ''
-}
+function draft(){renderDraft()}
 function openChat(id) {
+  clearComposerState()
   contextPage=null;requestedPin=null
   hideChoices()
   ++pasteEpoch
@@ -284,6 +280,7 @@ function showVideo(stream, id) {
   streamTools(id)
 }
 function receive(d) {
+  receiveExtra(d)
   if(d.type==='ownerPanel') return renderPanel(d)
   if(d.type==='pinContext'){
     if(d.ch===current && d.id===requestedPin && pinList().some(m=>m.id===d.id)){
@@ -486,11 +483,11 @@ async function start() {
         `<form class="card"><div class="cover"><img src="server.png"></div><div class="inner"><h2>YopsToJmehel</h2><p>${setup ? 'Создай профиль владельца' : reg ? 'Вступить по приглашению' : 'С возвращением!'}</p>
    ${field('Логин для входа', 'login', '', 'autocomplete="username" required maxlength=24')}
    ${field('Пароль', 'password', '', 'type=password required minlength=10 maxlength=128 placeholder="От 10 символов" autocomplete="' + (reg ? 'new-password' : 'current-password') + '"')}
-   ${reg ? nickField() : ''}
+   ${reg ? field('Повтори пароль','confirmation','','type=password minlength=10 maxlength=128 autocomplete=new-password required')+nickField() : act('reset8','Забыл пароль?','','','swap recoveryLink')}
    ${reg && (!setup || !state.local) ? field(setup ? 'Ключ владельца' : 'Код или ссылка приглашения', 'code', invite || '', 'required') : ''}
    <div id="fault"></div><button class="primary">${reg ? 'Создать аккаунт' : 'Войти'}</button>
    ${setup ? (state.local ? '<small>Локальная проверка · только на этом устройстве</small>' : '') : act('swap', reg ? 'Уже есть аккаунт? Войти' : 'У меня есть приглашение', '', '', 'swap')}</div></form>`
-      const swap = $('.swap')
+      const swap = $('[data-do=swap]')
       if (swap) swap.onclick = () => login(!reg)
       $('.card').onsubmit = async (e) => {
         e.preventDefault()
@@ -498,8 +495,10 @@ async function start() {
         b.disabled = true
         try {
           const fields = Object.fromEntries(new FormData(e.target))
+          if(reg && fields.password!==fields.confirmation)throw Error('Пароли не совпадают')
           if (reg && !setup) fields.code = fields.code.trim().split('#invite=').pop()
           await request('auth', { ...fields, register: reg })
+          if(reg)try{sessionStorage.setItem('newYTJAccount','1')}catch{}
           history.replaceState(null, '', '/')
           location.reload()
         } catch (err) {
@@ -594,7 +593,7 @@ function member(id) {
   box(
     'Профиль',
     `<div class="banner">${u.banner ? `<img src="${esc(desktop.image(u.banner))}">` : ''}${u.avatar ? `<button type="button" class="zoomAvatar" data-do="portrait" data-id="${id}" aria-label="Открыть аватар">${avatar(u, 68, true)}</button>` : avatar(u,68,true)}</div>
- <h3 ${nickAttributes(u,3)}>${esc(u.name)} ${crown(u)}</h3><span style="color:${r.color}">${esc(r.name)}</span><p>${esc(u.status)}</p><p>${esc(u.bio)}</p>
+ <h3 ${nickAttributes(u,3)}>${esc(u.name)} ${crown(u)}</h3><span style="color:${r.color}">${esc(r.name)}</span><p>${esc(u.status)}</p><p>${esc(u.bio)}</p>${progressCard(u)}
  ${id === me ? act('profile', 'Изменить профиль', 'pencil') : ''}
  ${id !== me ? '<div id="volume"></div>' : ''}
  ${u.live && u.voice === my().voice ? act('watch', 'Смотреть эфир', 'monitor', id) : ''}
@@ -925,7 +924,7 @@ document.addEventListener('click', async (e) => {
         await $('#stage video').requestFullscreen()
         break
       case 'view':
-        showAttachment(m)
+        if(m)browseFiles(fileList(m),+b.dataset.index||0)
         break
       case 'pins':
         query = ''
@@ -990,6 +989,7 @@ document.addEventListener('click', async (e) => {
         $('#file').click()
         break
       case 'undraft':
+        uploadList=[];uploading=false
         ++pasteEpoch
         reply = null
         image = ''
@@ -1004,20 +1004,6 @@ document.addEventListener('click', async (e) => {
     toast(err.name === 'NotAllowedError' ? 'Нет разрешения или действие отменено' : err.message)
   }
 })
-$('#file').onchange = async (e) => {
-  try {
-    const dest=current, epoch=++pasteEpoch
-    const file=e.target.files[0]
-    const src=await upload(file,true)
-    if(current!==dest || epoch!==pasteEpoch)return
-    draftKind=file?.type.split("/")[0]
-    image=src
-    draft()
-  } catch (e) {
-    toast(e.message)
-  }
-  e.target.value = ''
-}
 msg.oninput = () => {
   msg.style.height = 'auto'
   msg.style.height = msg.scrollHeight + 'px'
@@ -1030,8 +1016,11 @@ msg.onkeydown = (e) => {
 }
 $('#composer').onsubmit = (e) => {
   e.preventDefault()
+  if(uploading)return toast('Дождись завершения загрузки')
   if (!connected || (!msg.value.trim() && !image)) return
-  send({ type: 'post', ch: current, body: msg.value.trim(), image, mediaKind:draftKind, reply: reply?.id })
+  typingStop()
+  send({ type: 'post', ch: current, body: msg.value.trim(), image, files:uploadList.map(f=>f.url),mediaKind:draftKind, reply: reply?.id })
+  uploadList=[]
   hideChoices()
   msg.value = ''
   msg.style.height = 'auto'

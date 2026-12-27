@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod network;
+mod integration;
 mod updates;
 use network::Network;
 use std::sync::Arc;
@@ -142,6 +143,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            integration::windows_integration,
             network::api,
             network::socket,
             network::send_frame,
