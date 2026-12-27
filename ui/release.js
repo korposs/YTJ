@@ -1,4 +1,4 @@
-let appVersion = '0.8.0'
+let appVersion = '0.8.1'
 const notificationsEnabled = () => systemOn() && (noticeOn('messages') || noticeOn('tags'))
 
 window.__TAURI__.event.listen('notification-open', ({payload}) => {
@@ -36,14 +36,15 @@ async function installVersion(available) {
   if(voice.info.room && !confirm('Во время обновления звонок завершится. Продолжить?'))return
   if((msg.value || image || reply) && !confirm('Черновик не сохранится при перезапуске. Обновить?'))return
   installing=true
-  box('Версия '+available.version,'<p id="updateStatus">Скачиваем и проверяем обновление…</p>')
+  box('Версия '+available.version,'<p id="updateStatus">Скачиваем и проверяем обновление…</p><small>Если исходный EXE недоступен, новая копия запустится из %LOCALAPPDATA%\\YopsToJmehel\\Launcher. Пересоздай ярлык в настройках.</small>')
   const cancel=e=>e.preventDefault()
   modal.addEventListener('cancel',cancel)
   modal.inert=true
   try {
     await invoke('install_update',{version:available.version})
   } catch(error) {
-    box('Обновление не установлено','<p>'+esc(String(error))+'</p>'+act('updates','Повторить проверку','monitor'))
+    box('Обновление не установлено','<p>'+esc(String(error))+'</p>'+act('updates','Повторить проверку','monitor')+'<button type="button" class="primary" id="manualExe">Скачать EXE с GitHub</button>')
+    $('#manualExe').onclick=()=>invoke('download_page').catch(e=>toast(String(e)))
   } finally {
     installing=false
     modal.inert=false

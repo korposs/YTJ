@@ -23,6 +23,30 @@ const HOSTS: [&str; 2] = [
 const OFFLINE: &str = "Нет связи с сервером. Проверь подключение.";
 type Pipe = (u32, mpsc::Sender<String>);
 
+fn public_answers(doc: &Value) -> Vec<std::net::SocketAddr> {
+    if doc["Status"] != 0 || doc["TC"] == true {
+        return vec![];
+    }
+    doc["Answer"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|a| a["type"] == 1)
+        .filter_map(|a| a["data"].as_str()?.parse::<std::net::Ipv4Addr>().ok())
+        .filter(|ip| {
+            !ip.is_private()
+                && !ip.is_loopback()
+                && !ip.is_link_local()
+                && !ip.is_documentation()
+                && ip.octets()[0] > 0
+                && ip.octets()[0] < 224
+                && !(ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1]))
+        })
+        .take(2)
+        .map(|ip| std::net::SocketAddr::new(ip.into(), 443))
+        .collect()
+}
+
 fn transport_error(err: &reqwest::Error) -> &'static str {
     use std::error::Error;
     if err.is_timeout() {
@@ -61,6 +85,7 @@ fn transport_error(err: &reqwest::Error) -> &'static str {
 
 pub struct Network {
     client: Client,
+    routes: Mutex<[Option<(Client, std::net::SocketAddr)>; 2]>,
     host: AtomicUsize,
     token: Mutex<String>,
     socket: Mutex<Option<Pipe>>,
@@ -79,6 +104,7 @@ impl Network {
                 .timeout(Duration::from_secs(14))
                 .build()
                 .expect("TLS"),
+            routes: Mutex::new([None, None]),
             host: AtomicUsize::new(0),
             token: Mutex::new(token),
             socket: Mutex::new(None),
@@ -87,10 +113,84 @@ impl Network {
     fn cookie(&self) -> String {
         format!("yj={}", self.token.lock().unwrap())
     }
+    fn route(&self, idx: usize) -> (Client, Option<std::net::SocketAddr>) {
+        self.routes.lock().unwrap()[idx]
+            .clone()
+            .map(|(c, a)| (c, Some(a)))
+            .unwrap_or_else(|| (self.client.clone(), None))
+    }
+    async fn protected_probe(&self, idx: usize) -> Result<Value, String> {
+        let host = HOSTS[idx];
+        let dns = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .resolve_to_addrs(
+                "dns.google",
+                &[
+                    "8.8.8.8:443".parse().unwrap(),
+                    "8.8.4.4:443".parse().unwrap(),
+                ],
+            )
+            .timeout(Duration::from_secs(5))
+            .build()
+            .map_err(|_| OFFLINE)?;
+        let answer: Value = dns
+            .get(format!("https://dns.google/resolve?name={host}&type=A"))
+            .send()
+            .await
+            .and_then(|res| res.error_for_status())
+            .map_err(|_| "DNS через HTTPS недоступен")?
+            .json()
+            .await
+            .map_err(|_| OFFLINE)?;
+        let mut last = "Нет адресов DNS".to_string();
+        for addr in public_answers(&answer) {
+            let client = Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(Duration::from_secs(14))
+                .resolve(host, addr)
+                .build()
+                .map_err(|_| OFFLINE)?;
+            match timeout(Duration::from_secs(6), self.check_host(idx, &client)).await {
+                Ok(Ok(mut state)) => {
+                    self.routes.lock().unwrap()[idx] = Some((client, addr));
+                    state["secureDns"] = json!(true);
+                    return Ok(state);
+                }
+                Ok(Err(err)) => last = err,
+                Err(_) => last = "тайм-аут HTTPS".into(),
+            }
+        }
+        Err(last)
+    }
     async fn probe(&self, idx: usize) -> Result<Value, String> {
+        let normal = self.check_host(idx, &self.client);
+        tokio::pin!(normal);
+        let result = tokio::select! {
+            r=&mut normal=>r,
+            _=tokio::time::sleep(Duration::from_secs(3))=>{
+                let alt=self.protected_probe(idx);
+                tokio::pin!(alt);
+                tokio::select!{
+                    r=&mut normal=>match r{ Ok(s)=>Ok(s),Err(e)=>return alt.await.map_err(|b|format!("{e} · {b}")) },
+                    r=&mut alt=>match r{Ok(s)=>return Ok(s),Err(b)=>normal.await.map_err(|e|format!("{e} · {b}"))}
+                }
+            }
+        };
+        match result {
+            Ok(state) => {
+                self.routes.lock().unwrap()[idx] = None;
+                Ok(state)
+            }
+            Err(e) if !e.starts_with("HTTP ") && !e.contains('·') => self
+                .protected_probe(idx)
+                .await
+                .map_err(|b| format!("{e} · {b}")),
+            Err(e) => Err(e),
+        }
+    }
+    async fn check_host(&self, idx: usize, client: &Client) -> Result<Value, String> {
         let origin = format!("https://{}", HOSTS[idx]);
-        let res = self
-            .client
+        let res = client
             .get(format!("{origin}/api/me"))
             .header(header::COOKIE, self.cookie())
             .header(header::ORIGIN, &origin)
@@ -139,13 +239,11 @@ impl Network {
         if id.len() > 90 || !id.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-') {
             return None;
         }
-        let url = format!(
-            "https://{}{}",
-            HOSTS[self.host.load(Ordering::Relaxed)],
-            path
-        );
+        let idx = self.host.load(Ordering::Relaxed);
+        let url = format!("https://{}{}", HOSTS[idx], path);
         let res = self
-            .client
+            .route(idx)
+            .0
             .get(url)
             .timeout(Duration::from_secs(90))
             .header(header::COOKIE, self.cookie())
@@ -160,9 +258,17 @@ impl Network {
             .to_string();
         if !matches!(
             mime.as_str(),
-            "image/png" | "image/jpeg" | "image/gif" | "image/webp"
-            | "audio/mpeg" | "audio/wav" | "audio/ogg" | "audio/webm" | "audio/mp4"
-            | "video/mp4" | "video/webm"
+            "image/png"
+                | "image/jpeg"
+                | "image/gif"
+                | "image/webp"
+                | "audio/mpeg"
+                | "audio/wav"
+                | "audio/ogg"
+                | "audio/webm"
+                | "audio/mp4"
+                | "video/mp4"
+                | "video/webm"
         ) {
             return None;
         }
@@ -196,13 +302,14 @@ pub async fn api(
         let bytes = STANDARD
             .decode(data["bytes"].as_str().unwrap_or(""))
             .map_err(|_| "Ошибка файла")?;
-        net.client
+        net.route(first)
+            .0
             .post(url)
             .timeout(Duration::from_secs(90))
             .header(header::CONTENT_TYPE, data["mime"].as_str().unwrap_or(""))
             .body(bytes)
     } else {
-        net.client.post(url).json(&data)
+        net.route(first).0.post(url).json(&data)
     };
     let res = req
         .header(header::ORIGIN, &origin)
@@ -262,7 +369,9 @@ pub async fn socket(
     id: u32,
     events: Channel<Value>,
 ) -> Result<(), String> {
-    let host = HOSTS[net.host.load(Ordering::Relaxed)];
+    let idx = net.host.load(Ordering::Relaxed);
+    let host = HOSTS[idx];
+    let address = net.route(idx).1;
     let mut request = format!("wss://{}/api/ws", host)
         .into_client_request()
         .map_err(|_| OFFLINE)?;
@@ -274,7 +383,15 @@ pub async fn socket(
         .insert("Cookie", net.cookie().parse().map_err(|_| OFFLINE)?);
     let (tx, mut rx) = mpsc::channel::<String>(256);
     *net.socket.lock().unwrap() = Some((id, tx));
-    let connection = timeout(Duration::from_secs(11), connect_async(request)).await;
+    let connection = timeout(Duration::from_secs(11), async move {
+        if let Some(addr) = address {
+            let stream = tokio::net::TcpStream::connect(addr).await?;
+            tokio_tungstenite::client_async_tls(request, stream).await
+        } else {
+            connect_async(request).await
+        }
+    })
+    .await;
     if let Ok(Ok((mut ws, _))) = connection {
         loop {
             tokio::select! {
@@ -293,4 +410,18 @@ pub async fn socket(
     }
     disconnect(net, id);
     Ok(())
+}
+#[cfg(test)]
+mod dns_tests {
+    use super::*;
+    #[test]
+    fn only_public_a_records() {
+        let mut d = json!({"Status":0,"Answer":[{"type":1,"data":"127.0.0.1"},{"type":1,"data":"192.168.1.1"},{"type":5,"data":"1.1.1.1"},{"type":1,"data":"104.16.0.1"}]});
+        assert_eq!(
+            public_answers(&d),
+            vec!["104.16.0.1:443".parse::<std::net::SocketAddr>().unwrap()]
+        );
+        d["Status"] = json!(3);
+        assert!(public_answers(&d).is_empty());
+    }
 }

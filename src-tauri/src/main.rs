@@ -54,6 +54,7 @@ fn notify(
 }
 
 fn main() {
+    if updates::follow_update(){return}
     let net = Arc::new(Network::new());
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
@@ -151,6 +152,7 @@ fn main() {
             to_tray,
             notify,
             updates::check_update,
+            updates::download_page,
             updates::install_update
         ])
         .run(tauri::generate_context!())

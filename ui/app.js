@@ -140,7 +140,7 @@ function drawControls() {
   $('#self').innerHTML =
     `<button data-do="profile" class="selfuser">${avatar(u, 36, true)}<span><strong ${nickAttributes(u)}>${esc(u.name)}</strong><small>${mode === 'demo' ? 'Демо' : connected ? presenceName(u) : 'Нет связи'}</small></span></button>${btn('mute', mute ? 'mic-off' : 'mic', mute ? 'Включить микрофон' : 'Выключить микрофон', '', mute ? 'red' : '')}${btn('deaf', deaf ? 'headphone-off' : 'headphones', deaf ? 'Включить звук' : 'Выключить звук', '', deaf ? 'red' : '')}${btn('prefs', 'settings', 'Настройки')}`
   $('#call').innerHTML = room
-    ? `<div class="line"><strong class="green">${I('signal', 17)} ${esc(channel(room)?.name)}</strong><small id="ping" title="Задержка до сервера чата">${ping ? ping + ' мс' : ''}</small>${btn('leave', 'phone-off', 'Выйти', '', 'red')}</div>${ptt ? '<small>Удерживай V для разговора</small>' : ''}${room === 'afk' ? '' : act('share', sharing ? 'Завершить эфир' : 'Показать экран', sharing ? 'monitor-stop' : 'monitor-up', '', 'invite')}`
+    ? `<div class="line"><strong class="green">${I('signal', 17)} ${esc(channel(room)?.name)}</strong><small id="ping" title="${voice.voiceQuality(ping).title}">${voice.voiceQuality(ping).text}</small>${btn('leave', 'phone-off', 'Выйти', '', 'red')}</div>${ptt ? '<small>Удерживай V для разговора</small>' : ''}${room === 'afk' ? '' : act('share', sharing ? 'Завершить эфир' : 'Показать экран', sharing ? 'monitor-stop' : 'monitor-up', '', 'invite')}`
     : ''
   if (!room && connected && otherVoice) {
     $('#call').innerHTML =
@@ -356,7 +356,7 @@ function receive(d) {
   else if (d.type === 'rtc') voice.result(d)
   else if (d.type === 'pong') {
     ping = Date.now() - d.time
-    if ($('#ping')) $('#ping').textContent = ping + ' мс'
+    if ($('#ping')) $('#ping').title = voice.voiceQuality(ping).title
   }
 }
 

@@ -785,6 +785,65 @@ const voice = (() => {
   addEventListener('pointerdown', () => {
     if (ctx?.state === 'suspended') wake()
   })
+  const lossSamples=new WeakMap()
+  let measured=null, measuring=false
+  function readAudioStats(report,pc){
+    const rows=Array.from(report.values())
+    const transport=rows.find(v=>v.type==='transport'&&v.selectedCandidatePairId)
+    const pair=transport?report.get(transport.selectedCandidatePairId):rows.find(v=>v.type==='candidate-pair'&&v.nominated&&v.state==='succeeded')
+    const local=pair&&report.get(pair.localCandidateId)
+    const rtt=pair?.currentRoundTripTime
+    const relay=local?local.candidateType==='relay':!!pc.relay
+    let received=0,lost=0,jitter=null
+    const previous=lossSamples.get(pc)||new Map(),next=new Map()
+    for(const entry of rows){
+      if(entry.type!=='inbound-rtp'||(entry.kind||entry.mediaType)!=='audio')continue
+      if(Number.isFinite(entry.jitter))jitter=Math.max(jitter||0,entry.jitter)
+      if(!Number.isFinite(entry.packetsReceived)||!Number.isFinite(entry.packetsLost))continue
+      const old=previous.get(entry.id)
+      if(old&&entry.packetsReceived>=old[0]){
+        received+=entry.packetsReceived-old[0]
+        lost+=Math.max(0,entry.packetsLost-old[1])
+      }
+      next.set(entry.id,[entry.packetsReceived,entry.packetsLost])
+    }
+    lossSamples.set(pc,next)
+    return {rtt:Number.isFinite(rtt)?Math.round(1000*rtt):null,relay,jitter,received,lost}
+  }
+  function voiceQuality(chatPing){
+    const data=measured?.epoch===epoch&&measured.room===room&&Date.now()-measured.at<7500?measured:null
+    const ms=n=>n==null?'—':n+' мс'
+    const text=ms(data?.rtt)
+    const title=['Голос (макс.) · '+text,'Чат · '+ms(chatPing||null),'Маршрут · '+(data?.route||'—'),
+      'Потери входящего звука · '+(data?.loss??'—'),'Джиттер входящего звука (макс.) · '+ms(data?.jitter)].join('\n')
+    return {text,title}
+  }
+  async function pollQuality(){
+    if(measuring||!room||room==='afk')return
+    const tag=epoch, startRoom=room
+    measuring=true
+    try{
+      const data=(await Promise.all([...peers].filter(([key,pc])=>key.endsWith(':mic')&&pc.connectionState==='connected')
+        .map(async ([key,pc])=>{
+          try{const report=await pc.getStats()
+            if(peers.get(key)===pc)return readAudioStats(report,pc)
+          }catch{}
+        }))).filter(Boolean)
+      if(tag!==epoch||room!==startRoom)return
+      let received=0,lost=0,jitter=null,rtt=null
+      for(const row of data){
+        received+=row.received;lost+=row.lost
+        if(row.jitter!=null)jitter=Math.max(jitter||0,Math.round(row.jitter*1000))
+        if(row.rtt!=null)rtt=Math.max(rtt||0,row.rtt)
+      }
+      const route=mode==='sfu'?'SFU':'P2P'
+      measured={epoch:tag,room,at:Date.now(),route:data.length?route+(data.some(x=>x.relay)?' через TURN':''):'—',
+        rtt,jitter,loss:received+lost?(lost*100/(received+lost)).toFixed(1)+'%':null}
+      const el=globalThis.document?.getElementById?.('ping')
+      if(el){const q=voiceQuality(ping);el.textContent=q.text;el.title=q.title}
+    }finally{measuring=false}
+  }
+  setInterval(pollQuality,2500)
   const usage=new WeakMap()
   async function sampleTraffic(pc){
     if(mode!=='sfu'||!pc?.getStats)return 0
@@ -825,6 +884,7 @@ const voice = (() => {
     return {video:{width:{max:Math.round(height*16/9)},height:{max:height},frameRate:{ideal:fps,max:fps}},audio:flag('shareAudio')}
   }
   return {
+    voiceQuality,
     testMic,
     stopTest,
     startMic,

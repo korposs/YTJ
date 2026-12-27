@@ -64,7 +64,7 @@ fn verify(raw: &[u8], version: &Version, key: &str) -> Result<Value> {
     Ok(info)
 }
 
-async fn latest() -> Result<Option<Value>> {
+async fn latest() -> Result<Option<(Value, Vec<u8>)>> {
     let json: Value =
         serde_json::from_slice(&download(LATEST, 512000).await?).map_err(|_| NETWORK)?;
     let tag = json["tag_name"]
@@ -76,15 +76,80 @@ async fn latest() -> Result<Option<Value>> {
         return Ok(None);
     }
     let raw = download(&format!("{RELEASE}/v{version}/ytj-win64.json"), 32000).await?;
-    Ok(Some(verify(&raw, &version, include_str!("../update.pub"))?))
+    Ok(Some((
+        verify(&raw, &version, include_str!("../update.pub"))?,
+        raw,
+    )))
 }
 
 #[tauri::command]
 pub async fn check_update() -> Result<Value> {
-    Ok(json!({"current":env!("CARGO_PKG_VERSION"),"available":latest().await?}))
+    Ok(json!({"current":env!("CARGO_PKG_VERSION"),"available":latest().await?.map(|v|v.0)}))
 }
 
-fn install(target: PathBuf, bytes: &[u8], expected: &str) -> Result<()> {
+fn launcher_dir() -> Result<PathBuf> {
+    Ok(PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or(SAVE)?)
+        .join("YopsToJmehel")
+        .join("Launcher"))
+}
+fn atomic_write(target: &std::path::Path, bytes: &[u8]) -> Result<()> {
+    let temp = target.with_extension(format!("{}.partial", std::process::id()));
+    let mut f = fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(&temp)
+        .map_err(|_| SAVE)?;
+    let saved = f.write_all(bytes).and_then(|_| f.sync_all());
+    drop(f);
+    if saved.is_err() || fs::rename(&temp, target).is_err() {
+        let _ = fs::remove_file(temp);
+        return Err(SAVE);
+    }
+    Ok(())
+}
+fn newer_launcher(raw: &[u8], key: &str) -> Option<PathBuf> {
+    let doc: Value = serde_json::from_slice(raw).ok()?;
+    let version = Version::parse(doc["version"].as_str()?).ok()?;
+    if version <= Version::parse(env!("CARGO_PKG_VERSION")).ok()? {
+        return None;
+    }
+    let info = verify(&serde_json::to_vec(&doc["signed"]).ok()?, &version, key).ok()?;
+    let path = PathBuf::from(doc["path"].as_str()?);
+    if !path.is_absolute()
+        || path.to_string_lossy().starts_with(r"\\")
+        || !path.extension()?.to_str()?.eq_ignore_ascii_case("exe")
+    {
+        return None;
+    }
+    if fs::metadata(&path).ok()?.len() > 96 * 1024 * 1024 {
+        return None;
+    }
+    let hash = format!("{:x}", Sha256::digest(fs::read(&path).ok()?));
+    info["sha256"]
+        .as_str()?
+        .eq_ignore_ascii_case(&hash)
+        .then_some(path)
+}
+pub fn follow_update() -> bool {
+    let Some(dir) = launcher_dir().ok() else {
+        return false;
+    };
+    let file = dir.join("latest.json");
+    if !fs::metadata(&file).is_ok_and(|m| m.len() < 64000) {
+        return false;
+    }
+    let Ok(data) = fs::read(file) else {
+        return false;
+    };
+    let Some(path) = newer_launcher(&data, include_str!("../update.pub")) else {
+        return false;
+    };
+    Command::new(path)
+        .env_remove("YTJ_WAIT_PID")
+        .spawn()
+        .is_ok()
+}
+fn install(target: PathBuf, bytes: &[u8], expected: &str) -> Result<PathBuf> {
     if !expected.eq_ignore_ascii_case(&format!("{:x}", Sha256::digest(bytes))) {
         return Err(INVALID);
     }
@@ -99,25 +164,14 @@ fn install(target: PathBuf, bytes: &[u8], expected: &str) -> Result<()> {
     if format!("{:X}", Sha256::digest(&original)) != hash {
         return Err(LAUNCHER);
     }
-    let temp = target.with_extension(format!("{}.partial", std::process::id()));
-    let mut file = fs::File::create_new(&temp).map_err(|_| SAVE)?;
-    let written = file.write_all(bytes).and_then(|_| file.sync_all());
-    drop(file);
-    if written.and_then(|_| fs::rename(&temp, &target)).is_err() {
-        let _ = fs::remove_file(temp);
-        return Err(SAVE);
-    }
-    Command::new(target)
-        .env("YTJ_WAIT_PID", std::process::id().to_string())
-        .spawn()
-        .map_err(|_| "Файл обновлён. Закрой приложение через трей и запусти EXE снова.")?;
-    Ok(())
+    atomic_write(&target, bytes)?;
+    Ok(target)
 }
 
 #[tauri::command]
 pub async fn install_update(app: tauri::AppHandle, version: String) -> Result<()> {
-    let path = std::env::var_os("YTJ_LAUNCHER").ok_or(LAUNCHER)?;
-    let info = latest().await?.ok_or("Версия уже актуальна")?;
+    let path = std::env::var_os("YTJ_LAUNCHER");
+    let (info, raw) = latest().await?.ok_or("Версия уже актуальна")?;
     if info["version"] != version {
         return Err("Появилась другая версия. Проверь обновления ещё раз.");
     }
@@ -126,8 +180,45 @@ pub async fn install_update(app: tauri::AppHandle, version: String) -> Result<()
         96 * 1024 * 1024,
     )
     .await?;
-    install(path.into(), &bytes, info["sha256"].as_str().ok_or(INVALID)?)?;
+    let expected = info["sha256"].as_str().ok_or(INVALID)?;
+    let result = match path {
+        Some(p) => install(p.into(), &bytes, expected),
+        None => Err(LAUNCHER),
+    };
+    let target = match result {
+        Err(LAUNCHER) | Err(SAVE) => {
+            if !expected.eq_ignore_ascii_case(&format!("{:x}", Sha256::digest(&bytes))) {
+                return Err(INVALID);
+            }
+            let folder = launcher_dir()?;
+            fs::create_dir_all(&folder).map_err(|_| SAVE)?;
+            let target = folder.join("YopsToJmehel-x64.exe");
+            atomic_write(&target, &bytes)?;
+            target
+        }
+        result => result?,
+    };
+    if let Ok(dir) = launcher_dir() {
+        if fs::create_dir_all(&dir).is_ok() {
+            let signed: Value = serde_json::from_slice(&raw).map_err(|_| INVALID)?;
+            let doc = json!({"version":version,"signed":signed,"path":target});
+            let _ = atomic_write(&dir.join("latest.json"), doc.to_string().as_bytes());
+        }
+    }
+    Command::new(target)
+        .env("YTJ_WAIT_PID", std::process::id().to_string())
+        .spawn()
+        .map_err(|_| "Файл обновлён. Закрой приложение через трей и запусти EXE снова.")?;
     app.exit(0);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn download_page() -> Result<()> {
+    Command::new("explorer.exe")
+        .arg("https://github.com/korposs/YTJ/releases/latest/download/YopsToJmehel-x64.exe")
+        .spawn()
+        .map_err(|_| NETWORK)?;
     Ok(())
 }
 
@@ -135,6 +226,27 @@ pub async fn install_update(app: tauri::AppHandle, version: String) -> Result<()
 mod tests {
     use super::*;
     use ed25519_dalek::{Signer, SigningKey};
+    #[test]
+    fn redirect_checks_signature_version_and_file() {
+        let sk = SigningKey::from_bytes(&[9; 32]);
+        let key = URL_SAFE_NO_PAD.encode(sk.verifying_key().as_bytes());
+        let target = std::env::temp_dir().join(format!("ytj-{}-redirect.exe", std::process::id()));
+        let bytes = b"test only";
+        atomic_write(&target, bytes).unwrap();
+        let data=json!({"target":"YTJ-windows-x64","version":"9.0.0","sha256":format!("{:x}",Sha256::digest(bytes))}).to_string();
+        let signed = json!({"payload":STANDARD.encode(data.as_bytes()),"signature":STANDARD.encode(sk.sign(data.as_bytes()).to_bytes())});
+        let mut doc = json!({"version":"9.0.0","path":target,"signed":signed});
+        assert_eq!(
+            newer_launcher(doc.to_string().as_bytes(), &key),
+            Some(target.clone())
+        );
+        doc["version"] = json!("9.0.1");
+        assert!(newer_launcher(doc.to_string().as_bytes(), &key).is_none());
+        doc["version"] = json!("9.0.0");
+        atomic_write(&target, b"changed").unwrap();
+        assert!(newer_launcher(doc.to_string().as_bytes(), &key).is_none());
+        fs::remove_file(target).unwrap();
+    }
     #[test]
     fn only_accept_correctly_signed_target_version() {
         let sk = SigningKey::from_bytes(&[1; 32]);
