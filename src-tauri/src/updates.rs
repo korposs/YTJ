@@ -169,6 +169,34 @@ fn install(target: PathBuf, bytes: &[u8], expected: &str) -> Result<PathBuf> {
 }
 
 #[tauri::command]
+pub async fn stage_update(version: String) -> Result<()> {
+    let (info, raw) = latest().await?.ok_or(INVALID)?;
+    if info["version"] != version {
+        return Err(INVALID);
+    }
+    let dir = launcher_dir()?;
+    fs::create_dir_all(&dir).map_err(|_| SAVE)?;
+    let target = dir.join(format!("YopsToJmehel-{version}.exe"));
+    let expected = info["sha256"].as_str().ok_or(INVALID)?;
+    if !fs::metadata(&target).is_ok_and(|m| m.len() <= 96 * 1024 * 1024)
+        || !fs::read(&target)
+            .is_ok_and(|b| format!("{:x}", Sha256::digest(&b)).eq_ignore_ascii_case(expected))
+    {
+        let bytes = download(
+            &format!("{RELEASE}/v{version}/YopsToJmehel-x64.exe"),
+            96 * 1024 * 1024,
+        )
+        .await?;
+        if !expected.eq_ignore_ascii_case(&format!("{:x}", Sha256::digest(&bytes))) {
+            return Err(INVALID);
+        }
+        atomic_write(&target, &bytes)?;
+    }
+    let signed: Value = serde_json::from_slice(&raw).map_err(|_| INVALID)?;
+    let doc = json!({"version":version,"signed":signed,"path":target});
+    atomic_write(&dir.join("latest.json"), doc.to_string().as_bytes())
+}
+#[tauri::command]
 pub async fn install_update(app: tauri::AppHandle, version: String) -> Result<()> {
     let path = std::env::var_os("YTJ_LAUNCHER");
     let (info, raw) = latest().await?.ok_or("Версия уже актуальна")?;

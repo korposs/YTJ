@@ -36,6 +36,51 @@ const voice = (() => {
       volume[id] = clamp(value)
     for (const id of JSON.parse(localStorage.getItem('muted-here') || '[]')) mutedLocally.add(id)
   } catch {}
+  let loaded83,filter83
+  function micChain83(stream,value){
+    if(!ctx?.createAnalyser||typeof pref83==='undefined')return amplify(stream,value)
+    const source=ctx.createMediaStreamSource(stream),meter=ctx.createAnalyser(),gate=ctx.createGain(),gain=ctx.createGain()
+    const out=ctx.createMediaStreamDestination()
+    gain.gain.value=value;meter.fftSize=1024
+    let node=null,dead=false,serial=0
+    source.connect(meter);meter.connect(gate);gate.connect(gain);gain.connect(out)
+    const data=new Uint8Array(meter.fftSize)
+    let heldUntil=0,threshold=Number(pref83('threshold',0))
+    const sample=setInterval(()=>{
+      meter.getByteTimeDomainData(data)
+      const peak=Math.min(100,data.reduce((n,x)=>Math.max(n,Math.abs(128-x)),0)*2)
+      if(peak>=threshold)heldUntil=performance.now()+240
+      const open=performance.now()<heldUntil||!threshold
+      gate.gain.setTargetAtTime(open?1:0,ctx.currentTime,open?.004:.035)
+      const bar=document.getElementById('gateMeter')
+      if(bar)bar.value=peak
+    },35)
+    function reset(){
+      source.disconnect()
+      if(node){node.port.postMessage('destroy');node.disconnect();node=null}
+      source.connect(meter)
+    }
+    async function configure(){
+      const tag=++serial
+      threshold=Number(pref83('threshold',0))
+      reset()
+      if(!noise||pref83('filter')!=='rn')return
+      try{
+        if(ctx.sampleRate!==48000)throw Error('48 kHz')
+        loaded83??=Promise.all([ctx.audioWorklet.addModule('rnnoise-worklet.js'),fetch('rnnoise.wasm').then(r=>r.arrayBuffer())])
+        const [,wasmBinary]=await loaded83
+        if(dead||tag!==serial)return
+        node=new AudioWorkletNode(ctx,'@sapphi-red/web-noise-suppressor/rnnoise',{channelCount:1,channelCountMode:'explicit',outputChannelCount:[1],processorOptions:{maxChannels:1,wasmBinary}})
+        node.onprocessorerror=()=>{if(!dead&&tag===serial){reset();toast('Ошибка RNNoise. Включён системный фильтр.');stream.getAudioTracks()[0]?.applyConstraints({noiseSuppression:true}).catch(()=>{})}}
+        source.disconnect();source.connect(node);node.connect(meter)
+      }catch{loaded83=null;if(!dead){toast('RNNoise недоступен. Включён системный фильтр.');stream.getAudioTracks()[0]?.applyConstraints({noiseSuppression:true}).catch(()=>{})}}
+    }
+    configure()
+    return {stream:out.stream,configure,set(n){gain.gain.setTargetAtTime(n,ctx.currentTime,.01)},close(){
+      dead=true;clearInterval(sample);reset();source.disconnect();meter.disconnect();gate.disconnect();gain.disconnect()
+      out.stream.getTracks().forEach(t=>t.stop())
+    }}
+  }
   function amplify(stream, value) {
     const source = ctx.createMediaStreamSource(stream)
     const gain = ctx.createGain()
@@ -99,17 +144,21 @@ const voice = (() => {
     if (el) el.textContent = status()
   }
   function wake() {
-    ctx ??= new AudioContext()
+    ctx ??= new AudioContext({sampleRate:48000})
+    if(typeof setDevice83==='function'&&ctx.setSinkId&&ctx.sinkId!==pref83('sink'))setDevice83(ctx)
     ctx.resume().catch(() => {})
     for (const { audio } of outputs.values()) audio?.play().catch(() => {})
   }
-  function tone(incoming) {
+  function tone(incoming,peer=false,selected) {
+    const toneName=selected||(typeof pref83==='function'?pref83('tone','classic'):'classic')
+    if(!peer&&toneName==='off')return
+    const scale=peer?.62:toneName==='soft'?.78:toneName==='high'?1.5:1
     if (!sounds || !ctx) return
     const o = ctx.createOscillator(),
       g = ctx.createGain(),
       t = ctx.currentTime
-    o.frequency.setValueAtTime(incoming ? 500 : 760, t)
-    o.frequency.setValueAtTime(incoming ? 760 : 500, t + 0.09)
+    o.frequency.setValueAtTime((incoming ? 500 : 760)*scale, t)
+    o.frequency.setValueAtTime((incoming ? 760 : 500)*scale, t + 0.09)
     g.gain.setValueAtTime(0.035, t)
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.29)
     o.connect(g).connect(ctx.destination)
@@ -331,6 +380,7 @@ const voice = (() => {
         audio.srcObject = gain?.stream ?? raw
         outputs.set(key, { audio, gain, receiver, track })
         controls(false)
+        if(typeof setDevice83==='function')setDevice83(audio)
         audio.play().catch(() => toast('Нажми на страницу, чтобы включить звук'))
         if (kind === 'mic') meter(id, stream, key)
       }
@@ -495,7 +545,9 @@ const voice = (() => {
     const next = person(me)?.voice || ''
     if (next !== room) {
       const old = room
+      const restored=typeof resumeMute83!=='undefined'&&resumeMute83?.id===next?resumeMute83:null
       clear()
+      if(restored){mute=restored.mute;deaf=restored.deaf;resumeMute83=null}
       room = next
 
       if (old || room) tone(!!room)
@@ -601,7 +653,7 @@ const voice = (() => {
       sample = stream
       remember(id)
       fault = ''
-      preview = amplify(stream, inputGain)
+      preview = micChain83(stream, inputGain)
       meter(me, preview.stream, 'sample')
       return true
     } catch (e) {
@@ -628,7 +680,7 @@ const voice = (() => {
       releaseMic()
       mic = stream
       wake()
-      capture = amplify(stream, inputGain)
+      capture = micChain83(stream, inputGain)
       remember(id)
       if (enable) {
         mute = false
@@ -873,9 +925,10 @@ const voice = (() => {
   sounds=flag('sounds')
   ptt=flag('ptt',false)
   function processing(){
-    return {noiseSuppression:noise,echoCancellation:flag('echo'),autoGainControl:flag('autoGain')}
+    return {noiseSuppression:noise&&(typeof pref83==='undefined'||pref83('filter','native')==='native'),echoCancellation:flag('echo'),autoGainControl:flag('autoGain')}
   }
   function applyProcessing(){
+    capture?.configure?.();preview?.configure?.()
     for(const device of [mic,sample])device?.getAudioTracks?.()[0]?.applyConstraints?.(processing()).catch(()=>toast('Устройство не поддерживает обработку'))
   }
   function displayOptions(){
@@ -886,6 +939,16 @@ const voice = (() => {
   return {
     voiceQuality,
     testMic,
+    tone83:tone,
+    alert83(){tone(false,true);setTimeout(()=>tone(false,true),230)},
+    restore83(v){mute=!!v.mute;deaf=!!v.deaf},
+    async configure83(){
+      noise=pref83('filter')!=='off'
+      localStorage.setItem('voice-noise',String(noise))
+      applyProcessing()
+      if(ctx?.setSinkId)await setDevice83(ctx)
+      for(const o of outputs.values())if(o.audio)await setDevice83(o.audio)
+    },
     stopTest,
     startMic,
     get input() {

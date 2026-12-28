@@ -18,7 +18,7 @@ function updateTimers(){
   const card=$('#progressProfile'),u=card&&person(card.dataset.member)
   if(u){
     const [total,best]=voiceTotals(u)
-    card.querySelectorAll('.vStats b').forEach((el,i)=>el.textContent=duration(i?best:total))
+    card.querySelectorAll('.vStats:nth-child(2) b').forEach((el,i)=>el.textContent=duration(i?best:total))
     const row=card.querySelector('.awardRow')
     if(row){
       const icons=awardIcons(u)
@@ -49,7 +49,7 @@ function awardIcons(u){
 }
 function achievements(u,detail=false){
   const [total,best]=voiceTotals(u)
-  return '<div class="vStats"><span>В голосе за всё время<b>'+duration(total)+'</b></span><span>Самый долгий звонок<b>'+duration(best)+'</b></span></div>'+
+  return stats83(u)+'<div class="vStats"><span>В голосе за всё время<b>'+duration(total)+'</b></span><span>Самый долгий звонок<b>'+duration(best)+'</b></span></div>'+
     (detail?awards(u).map(([id,icon,name,note,earned])=>
       '<div class="achievement '+(earned?'earned':'')+'"><b>'+icon+' '+name+(earned?' ✓':'')+'</b><small>'+note+'</small></div>').join(''):
       '<div class="awardRow">'+awardIcons(u)+'</div>')
@@ -115,7 +115,7 @@ function clearComposerState(){
   typingStop()
   for(const t of timers.values())clearTimeout(t)
   timers.clear();renderTyping()
-  uploadList=[];uploading=false
+  clearPhotos83();uploadList=[];uploading=false
 }
 function receiveExtra(d){
   if(d.type==='state'){
@@ -156,7 +156,7 @@ function attachmentButtons(m){
   return '<div class="attachments '+(items.length>1?'multi':'')+'">'+items.map((f,i)=>'<button type="button" class="media" data-do="view" data-id="'+m.id+'" data-index="'+i+'">'+mediaPreview(f.url,f.kind)+'</button>').join('')+'</div>'
 }
 function renderDraft(){
-  $('#draft').innerHTML=uploadList.map((f,i)=>'<button type="button" class="pending" data-do="removeFile" data-id="'+i+'" title="Убрать вложение">'+mediaPreview(f.url,f.kind)+' ×</button>').join('')+
+  $('#draft').innerHTML=uploadList.map((f,i)=>(f.file&&f.kind==='image'&&f.file.type!=='image/gif'?act('edit83','Рисовать','pencil',String(i),'smallAction'):'')+'<button type="button" class="pending" data-do="removeFile" data-id="'+i+'" title="Убрать вложение">'+mediaPreview(f.url,f.kind)+' ×</button>').join('')+
     (uploading?'<small>Загрузка…</small>':'')+(reply?'Ответ для '+esc(person(reply.by)?.name||'Удалённый пользователь'):'')+
     (uploadList.length||reply||uploading?btn('undraft','x','Сбросить'):'')
   image=uploadList[0]?.url||''
@@ -172,9 +172,9 @@ async function addFiles(files){
   uploading=true;draft()
   try{
     for(const file of files){
-      const url=await upload(file,true)
+      const url=URL.createObjectURL(file)
       if(ticket!==pasteEpoch)return
-      if(url)uploadList.push({url,kind:file.type.split('/')[0]})
+      if(url)uploadList.push({url,file,kind:file.type.split('/')[0]})
       draft()
     }
   }catch(e){toast(e.message)}
@@ -220,6 +220,7 @@ function browseFiles(items,index,back=false){
   const src=esc(mediaUrl(f.url)),tag=f.kind==='audio'?'audio':'video'
   const view=f.kind==='image'?'<img class="large" src="'+src+'">':'<'+tag+' controls autoplay class="playback" src="'+src+'"></'+tag+'>'
   box('Вложение '+(index+1)+' из '+items.length,view+'<div class="pager8" id="browseFiles">'+(items.length>1?act('flip','← Назад','','-1','smallAction'):'')+(back?act('backGallery','К галерее','','','smallAction'):'')+(items.length>1?act('flip','Далее →','','1','smallAction'):'')+'</div>')
+  if(f.kind==='image')zoom83($('#form .large'))
 }
 function flip(direction){
   const {items,index,back}=viewing
@@ -334,7 +335,7 @@ document.addEventListener('click',async e=>{
     const m=(contextPage?.items||historyMap[current])?.find(x=>x.id===+id)||pinList().find(x=>x.id===+id)
     if(m?.by===me)editPost(m,current)
   }
-  if(a==='removeFile'){uploadList.splice(+id,1);draft()}
+  if(a==='removeFile'){if(uploadList[+id]?.file)URL.revokeObjectURL(uploadList[+id].url);uploadList.splice(+id,1);draft()}
   if(a==='gallery8')openGallery()
   if(a==='galleryPage')openGallery(+id)
   if(a==='openMedia')browseFiles(galleryItems(),+id,true)

@@ -24,20 +24,20 @@ function richText(m) {
   let html = '', last = 0
   for (const {start,end,id} of tags(m)) {
     if(id==='all') {
-      html+=esc(m.body.slice(last,start))+'<span class="tag mine" title="Все участники канала">@all</span>'
+      html+=rich83(m.body.slice(last,start))+'<span class="tag mine" title="Все участники канала">@all</span>'
       last=end
       continue
     }
     if(id.startsWith('role:')){
-      html+=esc(m.body.slice(last,start))+'<span class="tag '+(id.slice(5)===my()?.role?'mine':'')+'">'+esc(m.body.slice(start,end))+'</span>'
+      html+=rich83(m.body.slice(last,start))+'<span class="tag '+(id.slice(5)===my()?.role?'mine':'')+'">'+esc(m.body.slice(start,end))+'</span>'
       last=end
       continue
     }
     if (!person(id)) continue
-    html += esc(m.body.slice(last,start)) + act('member',m.body.slice(start,end),'',id,'tag' + (id === me ? ' mine' : ''))
+    html += rich83(m.body.slice(last,start)) + act('member',m.body.slice(start,end),'',id,'tag' + (id === me ? ' mine' : ''))
     last = end
   }
-  return html + esc(m.body.slice(last))
+  return html + rich83(m.body.slice(last))
 }
 function showAvatar(id) {
   const user = person(id)
@@ -126,6 +126,8 @@ function voiceOrder() {
 }
 function moveVoice(id,target,after) {
   if (!admin() || !connected || id===target) return
+  const kind=channel(id)?.type
+  if(kind==='text')return send({type:'reorderText',id,target,after})
   const ids = voiceOrder().map(c=>c.id)
   if (!ids.includes(id) || !ids.includes(target)) return
   const next = ids.filter(x=>x!==id)
@@ -143,10 +145,10 @@ function resetDrag() {
   dragRoom = null
 }
 roomNav.addEventListener('pointerdown', e=>{
-  const b = e.target.closest('[data-do="voice"]')
+  const b = e.target.closest('.chan[data-do="voice"],.chan[data-do="text"]')
   suppressClick = false
   if (!b || !admin() || e.button!==0 || !e.isPrimary || e.pointerType==='touch') return
-  dragRoom = {id:b.dataset.id,x:e.clientX,y:e.clientY,pointer:e.pointerId}
+  dragRoom = {kind:b.dataset.do,id:b.dataset.id,x:e.clientX,y:e.clientY,pointer:e.pointerId}
 })
 document.addEventListener('pointermove',e=>{
   const d = dragRoom
@@ -159,7 +161,7 @@ document.addEventListener('pointermove',e=>{
   const rect = roomNav.getBoundingClientRect()
   if (e.clientY<rect.top+28) roomNav.scrollTop-=12
   if (e.clientY>rect.bottom-28) roomNav.scrollTop+=12
-  const rows = [...roomNav.querySelectorAll('[data-do="voice"]')]
+  const rows = [...roomNav.querySelectorAll('.chan[data-do="'+d.kind+'"]:not([data-id="afk"])')]
   d.target = null
   for (const row of rows) {
     row.classList.toggle('movingRoom',row.dataset.id===d.id)

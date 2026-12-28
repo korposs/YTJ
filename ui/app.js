@@ -88,14 +88,14 @@ function drawNav() {
       .map((type) => {
         const list = type === 'voice' ? voiceOrder() : channels.filter((c) => c.type === type)
         return (
-          `<div class="section"><button data-do="fold" data-id="${type}">${I(fold[type] ? 'chevron-right' : 'chevron-down', 15)}${type === 'text' ? 'Текстовые каналы' : 'Голосовые каналы'}</button>${admin() ? btn('channel', 'plus', 'Создать канал', type) : ''}</div>` +
+          `<div class="section"><button data-do="fold" data-id="${type}">${I(fold[type] ? 'chevron-right' : 'chevron-down', 15)}${type === 'text' ? 'Текстовые каналы' : 'Голосовые каналы'}</button>${btn('channel','plus',admin()?'Создать канал':'Создать временный канал',type)}</div>` +
           (fold[type]
             ? ''
             : list
                 .map((c) => {
                   const group = members.filter((u) => u.voice === c.id)
                   return (
-                    `<button data-do="${type}" data-id="${c.id}" class="chan ${c.id === current ? 'selected' : ''} ${my().voice === c.id ? 'joined' : ''}">${I(type === 'text' ? 'hash' : c.id === 'afk' ? 'moon' : 'volume-2')}<span>${esc(c.name)}</span>${roomClock(c)}${c.role || c.private ? I('lock', 14) : ''}${group.length ? `<small>${group.length}</small>` : unread[c.id] ? '<b class="new"></b>' : ''}</button>` +
+                    `<button data-do="${type}" data-id="${c.id}" class="chan ${c.id === current ? 'selected' : ''} ${my().voice === c.id ? 'joined' : ''}">${I(type === 'text' ? 'hash' : c.id === 'afk' ? 'moon' : 'volume-2')}<span title="${c.until?'До '+new Date(c.until).toLocaleString('ru'):''}">${c.until?'⏳ ':''}${esc(c.name)}${type==='text'&&roomNotice(c.id)!=='all'?' ◌':''}</span>${c.limit?'<small>'+group.length+'/'+c.limit+'</small>':roomClock(c)}${c.role || c.private || c.password ? I('lock', 14) : ''}${group.length ? `<small>${group.length}</small>` : unread[c.id] ? '<b class="new"></b>' : ''}</button>` +
                     group
                       .map(
                         (u) =>
@@ -220,11 +220,11 @@ function drawChat(force = false) {
             last = day
             if (!u) return ''
             return (
-              divider +
+              divider + (unread83[current]===m.id&&!pins?'<div class="unread83">Непрочитанные</div>':'') +
               `<article id="m${m.id}" class="${compact?'compact':''}"><button data-do="member" data-id="${u.id}">${avatar(u, 42)}</button><div class="body">
- ${prev ? `<button class="quote" data-do="jump" data-id="${prev.id}">${I('reply', 14)} <b>${esc(person(prev.by)?.name)}</b> ${esc(prev.body.slice(0, 55) || 'Изображение')}</button>` : ''}
+ ${m.reply ? `<button class="quote" data-do="jump" data-id="${m.reply}">${I('reply', 14)} <b>${esc(person(prev?.by)?.name)}</b> ${esc(prev?prev.body.slice(0,55)||'Вложение':'К исходному сообщению')}</button>` : ''}
  <div class="line"><button class="name" data-do="member" data-id="${u.id}" ${nickAttributes(u,1)}>${esc(u.name)}</button>${crown(u)}<time>${new Date(m.at).toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' })}</time>${m.pin ? I('pin', 14) : ''}</div>
- ${m.body ? `<div class="content">${richText(m)}</div>` : ''}${m.edited?'<small class="edited8">'+(m.editedBy!==m.by?'изменено владельцем':'изменено')+'</small>':''}${m.image?attachmentButtons(m):''}
+ ${m.body ? `<div class="content">${richText(m)}</div>` : ''}${details83(m)}${m.edited?'<small class="edited8">'+(m.editedBy!==m.by?'изменено владельцем':'изменено')+'</small>':''}${m.image?attachmentButtons(m):''}
  <div class="reacts">${Object.entries(m.react)
    .filter(([, v]) => v.length)
    .map(
@@ -251,6 +251,7 @@ function drawChat(force = false) {
 }
 function draft(){renderDraft()}
 function openChat(id) {
+  if(current!==id)delete unread83[id]
   clearComposerState()
   contextPage=null;requestedPin=null
   hideChoices()
@@ -281,6 +282,7 @@ function showVideo(stream, id) {
 }
 function receive(d) {
   receiveExtra(d)
+  receive83(d)
   if(d.type==='ownerPanel') return renderPanel(d)
   if(d.type==='pinContext'){
     if(d.ch===current && d.id===requestedPin && pinList().some(m=>m.id===d.id)){
@@ -307,7 +309,8 @@ function receive(d) {
     if (!channel(current) && current && modal.open && $('#form .large,#form .playback'))modal.close()
     if (!channel(current)) openChat(channels.find((c) => c.type === 'text').id)
     for (const id of Object.keys(historyMap)) if (!channel(id)) delete historyMap[id]
-    if (prior !== my().voice) modal.close()
+    if(prior!==my().voice)modal.close()
+    voiceState83(prior)
     voice.sync()
     drawNav()
     drawControls()
@@ -323,7 +326,9 @@ function receive(d) {
     full[d.ch] = d.items.length === 80
     historyMap[d.ch] = d.before ? [...d.items, ...historyMap[d.ch]] : d.items
     if (d.ch === current) {
+      read83(current)
       drawChat(!d.before)
+      unreadBar83()
       if (d.before) log.scrollTop = log.scrollHeight - old
     }
   } else if (d.type === 'message') {
@@ -333,6 +338,11 @@ function receive(d) {
     syncPin(d.ch,d.m)
     if(fresh){
       list.push(d.m)
+      if(d.ch===current){
+        last83[current]=d.m.id
+        if(d.m.by!==me&&(document.hidden||log.scrollHeight-log.scrollTop-log.clientHeight>110)){unread83[current]??=d.m.id;unreadBar83()}
+        else save83('read-'+me+'-'+current,d.m.id)
+      }
       newMessage(d)
       if(d.ch===current && d.m.by===me){contextPage=null;requestedPin=null}
     }else if(idx>=0)list[idx]=d.m
@@ -448,6 +458,7 @@ function connect() {
     }
     receive(data)
     if (ready) {
+      resumeVoice83()
       if (attempts)
         toast(
           previousVoice ? 'Чат восстановлен. В звонок можно вернуться кнопкой слева.' : 'Связь восстановлена',
@@ -469,6 +480,7 @@ function connect() {
     }
     connected = false
     if (voice.info.room && voice.info.room !== 'afk') previousVoice = voice.info.room
+    dropped83(e,kind)
     voice.clear()
     drawControls()
     if (e.code === 4001) return pauseSession(e.reason)
@@ -550,7 +562,7 @@ function profile() {
     'Мой профиль',
     `<div class="banner">${u.banner ? `<img src="${esc(desktop.image(u.banner))}">` : ''}${avatar(u, 70)}</div>
  <div class="privateLogin">${I('lock', 15)} Логин для входа <b>${esc(mode === 'demo' ? 'yops_demo' : myLogin)}</b></div>
- ${nickField(u.name)}
+ ${nickField(u.name)}${effect83(u)}
  <div id="nickError" role="alert"></div>
  <details class="profileImages"><summary>Аватар и баннер</summary>
  ${field('Аватар · до 12 МБ', 'avatar', '', 'type="file" accept="image/png,image/jpeg,image/gif,image/webp"')}
@@ -571,7 +583,7 @@ function profile() {
           throw Error('Этот ник уже занят. Выбери другой.')
         const avatar = (await upload(data.avatar)) || (data.clearAvatar?'':u.avatar),
           banner = (await upload(data.banner)) || (data.clearBanner?'':u.banner)
-        const update = { nickname, avatar, banner, status:data.status, color:data.color, bio:data.bio, ...(studioEnabled?{nickFont:data.nickFont,gradient:profileGradient(data),styles:profileStyles(data)}:{}) }
+        const update = { effect:data.effect,nickname, avatar, banner, status:data.status, color:data.color, bio:data.bio, ...(studioEnabled?{nickFont:data.nickFont,gradient:profileGradient(data),styles:profileStyles(data)}:{}) }
         const renamed = nickname !== u.name
         if (mode === 'demo') send({ ...update, type: 'profile', name: nickname })
         else await request('profile', update)
@@ -586,6 +598,8 @@ function profile() {
     },
   )
   profilePreview(u)
+  profileFX83(u)
+  $("#form [name=effect]").onchange=e=>$("#form").dataset.effect=e.target.value
 }
 function levelControl(title, initial, apply) {
   const label = document.createElement('label')
@@ -628,6 +642,7 @@ function member(id) {
      : ''
  }`,
   )
+  profileFX83(u)
   if ($('#volume')) $('#volume').append(levelControl('Громкость', voice.info.volume[id] ?? 1, v => voice.level(id, v)))
   for (const type of ['assign', 'move']) {
     const target = $('[name=' + type + ']')
@@ -729,6 +744,8 @@ function prefs() {
     'Настройки',
     settingsHead() + act('profile', 'Мой профиль', 'user-round') +
       netButtons()+
+      act('voice83','Звук и AFK','headphones')+
+      (nativeClient?act('keys83','Горячие клавиши','settings'):'')+act('release83','История обновлений','monitor')+
       act('notices','Уведомления','volume-2') +
       (my().role==='owner'?act('ownerHub','Управление приложением','shield'):'') +
       act('input', 'Микрофон и проверка звука', 'mic') +
@@ -804,6 +821,7 @@ document.addEventListener('click', async (e) => {
     m = (contextPage?.items||historyMap[current])?.find((m) => m.id === +id) || pinList().find(m=>m.id===+id)
   const dismiss = () => document.body.classList.remove('rightOpen', 'leftOpen')
   try {
+    if(handle83(a,id,b))return
     switch (a) {
       case 'updates':
         checkUpdates(true)
@@ -857,7 +875,7 @@ document.addEventListener('click', async (e) => {
         send({ type: 'invite' })
         break
       case 'channel':
-        channelMenu(id)
+        roomEditor(id)
         break
       case 'copy': {
         const input = $('[name=url]')
@@ -904,7 +922,7 @@ document.addEventListener('click', async (e) => {
           const enter = () => {
             if(modal.open)$('#form').dataset.joined='yes'
             voice.wake()
-            send({ type: 'join', voice: id, listenStatus:true, direct: mode === 'direct', transfer })
+            join83(id,transfer)
           }
           if(my().voice) confirmMove(id,enter)
           else if (transfer || (mode === 'direct' && !my().voice)) {
@@ -923,6 +941,7 @@ document.addEventListener('click', async (e) => {
         }
         break
       case 'leave':
+        manualLeave83=true;recover83=null;afkBack83=''
         send({ type: 'join', voice: '' })
         break
       case 'mute':
@@ -959,17 +978,7 @@ document.addEventListener('click', async (e) => {
         drawSearch()
         break
       case 'search':
-        box(
-          'Поиск в загруженных сообщениях',
-          field('Текст', 'q', query, 'autofocus'),
-          (d) => {
-            contextPage=null;requestedPin=null
-            query = d.q
-            pins = false
-            drawSearch()
-          },
-          'Найти',
-        )
+        find83()
         break
       case 'older':
         send({ type: 'history', ch: current, before: historyMap[current][0].id })
@@ -999,7 +1008,7 @@ document.addEventListener('click', async (e) => {
         )
         break
       case 'jump':
-        $('#m' + id)?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+        jump83(id)
         break
       case 'reply':
         reply = m
@@ -1035,12 +1044,14 @@ msg.onkeydown = (e) => {
     $('#composer').requestSubmit()
   }
 }
-$('#composer').onsubmit = (e) => {
+$('#composer').onsubmit = async (e) => {
   e.preventDefault()
   if(uploading)return toast('Дождись завершения загрузки')
   if (!connected || (!msg.value.trim() && !image)) return
+  if(!await prepare83())return
   typingStop()
   send({ type: 'post', ch: current, body: msg.value.trim(), image, files:uploadList.map(f=>f.url),mediaKind:draftKind, reply: reply?.id })
+  clearPhotos83()
   uploadList=[]
   hideChoices()
   msg.value = ''

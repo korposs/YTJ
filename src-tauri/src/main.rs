@@ -53,20 +53,53 @@ fn notify(
         .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn idle_seconds()->Result<u32,String>{
+    #[repr(C)]struct LastInput {size:u32,tick:u32}
+    #[link(name="user32")]extern "system"{fn GetLastInputInfo(info:*mut LastInput)->i32;}
+    #[link(name="kernel32")]extern "system"{fn GetTickCount()->u32;}
+    let mut input=LastInput{size:std::mem::size_of::<LastInput>() as u32,tick:0};
+    unsafe{if GetLastInputInfo(&mut input)==0{return Err("Нет данных активности".into())}
+    Ok(GetTickCount().wrapping_sub(input.tick)/1000)}
+}
+#[tauri::command]
+fn external_link(url:String)->Result<(),String>{
+    let target=tauri::Url::parse(&url).map_err(|_|"Неверная ссылка")?;
+    if !matches!(target.scheme(),"http"|"https")||target.host_str().is_none()||!target.username().is_empty()||target.password().is_some(){return Err("Недопустимый адрес".into())}
+    std::process::Command::new("explorer.exe").arg(target.as_str()).spawn().map_err(|_|"Ошибка открытия ссылки")?;
+    Ok(())
+}
+fn bind_keys(app:&tauri::AppHandle,micro:&str,head:&str)->Result<(),String>{
+    for (key,name) in [(micro,"mute-toggle"),(head,"headset-toggle")]{
+        app.global_shortcut().on_shortcut(key,move |app,_,event|{
+            if event.state()==ShortcutState::Pressed{let _=app.emit(name,());}
+        }).map_err(|_|format!("Не удалось назначить {key}. Выбери другое сочетание."))?;
+    }
+    Ok(())
+}
+struct Hotkeys(std::sync::Mutex<(String,String)>);
+#[tauri::command]
+fn update_keys(app:tauri::AppHandle,micro:String,head:String,keys:tauri::State<Hotkeys>)->Result<(),String>{
+    let mut old=keys.0.lock().unwrap();
+    if micro==head||[&micro,&head].iter().any(|k|k.len()>36||(!k.contains("Ctrl+")&&!k.contains("Alt+"))){
+        return Err("Нужны два разных сочетания с Ctrl или Alt".into())
+    }
+    let _=app.global_shortcut().unregister_all();
+    if let Err(e)=bind_keys(&app,&micro,&head){
+        let _=app.global_shortcut().unregister_all();
+        let _=bind_keys(&app,&old.0,&old.1);return Err(e)
+    }
+    *old=(micro,head);Ok(())
+}
 fn main() {
     if updates::follow_update(){return}
     let net = Arc::new(Network::new());
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
         .plugin(
-            tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, _, event| {
-                    if event.state() == ShortcutState::Pressed {
-                        let _ = app.emit("mute-toggle", ());
-                    }
-                })
-                .build(),
+            tauri_plugin_global_shortcut::Builder::new().build(),
         )
+        .manage(Hotkeys(std::sync::Mutex::new(("Ctrl+Shift+M".to_string(),"Ctrl+Shift+D".to_string()))))
         .manage(net.clone())
         .on_window_event(|window, event| {
             if window.label()!="main"{return}
@@ -141,10 +174,11 @@ fn main() {
                     }
                 })
                 .build(app)?;
-            let _ = app.global_shortcut().register("Ctrl+Shift+M");
+            let _=bind_keys(app.handle(),"Ctrl+Shift+M","Ctrl+Shift+D");
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            idle_seconds,update_keys,external_link,updates::stage_update,network::session_web,
             network::browser_fallback,
             integration::windows_integration,
             network::api,

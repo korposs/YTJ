@@ -30,7 +30,7 @@ function profileStyles(data){
 const fontNames={default:'Стандартный',russo:'Russo One',lobster:'Lobster',pixel:'Press Start 2P',stieglitz:'Stieglitz SP',luna:'LunaObscura',uniku:'Uniku'}
 const fontKey=k=>Object.hasOwn(fontNames,k)?k:'default'
 function nickStyle(u,area=3){
-  const adjust=c=>appearance.legible(c,appearance.background(area),3.8)
+  const adjust=c=>appearance.legible(c,appearance.background(1),3.8)
   const first=adjust(/^#[0-9a-f]{6}$/i.test(u.color)?u.color:'#bc95ff')
   const g=u.gradient
   const angle=[90,135,180].includes(g?.angle)?g.angle:90
@@ -134,6 +134,10 @@ function settingsLayout(){
   pages[0].querySelector('[data-do=profile]')?.insertAdjacentHTML('afterend',act('input','Микрофон и проверка звука','mic'))
   if(year8)pages[0].insertAdjacentHTML('beforeend',act('progress8','Статистика и достижения','signal')+act('recovery8','Резервный код для входа','lock'))
   windowsSettings(pages[0])
+  if(nativeClient){
+    pages[0].insertAdjacentHTML('beforeend','<label class="toggle">Готовить обновления в фоне и применять при следующем запуске<input id="auto83" type="checkbox" '+(pref83('autoUpdate','1')==='1'?'checked':'')+'></label>')
+    $('#auto83').onchange=e=>save83('autoUpdate',e.target.checked?'1':'0')
+  }
   select(0)
   pages[1].querySelectorAll('[data-sound]').forEach(button=>button.onclick=()=>{
     const [device,value]=button.dataset.sound.split('-')
@@ -167,6 +171,7 @@ function trafficPanel(root,t){
   if(year8)root.insertAdjacentHTML('beforeend','<h3>Трафик по данным Cloudflare</h3>'+act('billing','Запросить расход за месяц','signal')+'<p id="billResult">Данные расчётного периода по всему аккаунту. Возможна задержка.</p>')
   const used=t.bytes/1e9
   root.insertAdjacentHTML('beforeend','<h3>Голос и эфиры · '+esc(t.month)+' UTC</h3><div class="infoRow"><strong>'+used.toFixed(3)+' из '+t.gb+' ГБ</strong><span>'+Math.round(used/t.gb*100)+'%</span></div><progress max="'+t.gb+'" value="'+used+'"></progress><small>Оценка по принятым аудио и видео с обновлённых клиентов. Без истории до обновления, служебных пакетов и отдельного учёта TURN. Сверяй с Cloudflare.</small><div class="infoRow">'+field('Ориентир в ГБ','limitGB',t.gb,'type="number" min="1" max="100000"')+act('budget','Сохранить','','','smallAction')+'</div>')
+  usage83(root,t)
 }
 function extraPanel(root,d){
   if(panelTab==='notice'){

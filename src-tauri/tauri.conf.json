@@ -1,6 +1,6 @@
 {
   "productName": "YopsToJmehel",
-  "version": "0.8.2",
+  "version": "0.8.3-1a",
   "identifier": "com.yopstojmehel.desktop",
   "build": {
     "frontendDist": "../ui"
@@ -20,7 +20,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost; img-src 'self' data: blob: https://media.localhost; media-src 'self' blob: https://media.localhost; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'",
+      "csp": "default-src 'self'; connect-src 'self' https://yopstojmehel.pages.dev https://yopstojmehel.yopstojmehel.workers.dev ipc: http://ipc.localhost https://ipc.localhost; img-src 'self' https://static.klipy.com https://yopstojmehel.pages.dev https://yopstojmehel.yopstojmehel.workers.dev data: blob: https://media.localhost; media-src 'self' https://yopstojmehel.pages.dev https://yopstojmehel.yopstojmehel.workers.dev blob: https://media.localhost; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'",
       "capabilities": [
         {
           "identifier": "main-window",

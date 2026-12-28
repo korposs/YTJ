@@ -59,6 +59,7 @@ async function notifySystem(title,body,ch,test=false) {
 function newMessage({m,ch}) {
   if((typeof my==='function' && my()?.presence==='dnd') || m.by===me || !channel(ch)) return
   const tag=tagged(m)
+  if(typeof roomNotice==='function'&&(roomNotice(ch)==='none'||roomNotice(ch)==='tags'&&!tag))return
   if(!noticeOn(tag?'tags':'messages'))return
   const title=(tag?'Вас упомянули · ':'')+(person(m.by)?.name||'Участник')+' · #'+channel(ch).name
   const body=(m.body||'Изображение').slice(0,170)
@@ -127,14 +128,16 @@ function cyclePin(id){
 }
 document.addEventListener('contextmenu',e=>{
   const row=e.target.closest('#nav .chan')
-  if(!row||!admin())return
+  if(!row||!my())return
   e.preventDefault();e.stopImmediatePropagation()
   const id=row.dataset.id, c=channel(id)
   const menu=document.createElement('div')
   menu.className='channelMenu'
   menu.popover='auto'
-  menu.innerHTML='<strong>'+esc(c.name)+'</strong>'+act('renameRoom','Переименовать','pencil',id)+
-    (c.type==='text'?act('access','Доступ','lock',id):'')+act('removeRoom','Удалить канал','trash',id,'row red')
+  const manage=canManage83(c)
+  if(!manage&&c.type!=='text')return
+  menu.innerHTML='<strong>'+esc(c.name)+'</strong>'+(c.type==='text'?act('notice83','Уведомления','volume-2',id):'')+
+    (manage?act('renameRoom','Переименовать','pencil',id)+act('room83','Доступ и параметры','lock',id)+act('removeRoom','Удалить канал','trash',id,'row red'):'')
   document.body.append(menu)
   menu.addEventListener('toggle',event=>{if(event.newState==='closed')menu.remove()})
   menu.showPopover()
@@ -143,7 +146,7 @@ document.addEventListener('contextmenu',e=>{
 },true)
 function channelAction(action,id) {
   const c=channel(id)
-  if(!c||!admin())return
+  if(!canManage83(c))return
   if(action==='renameRoom')box('Название канала',field('Название','name',c.name,'required maxlength="28" autofocus'),({name})=>{
     if(!name.trim())return false
     send({type:'editChannel',id,action:'rename',name:name.trim()})

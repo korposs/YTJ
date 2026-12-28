@@ -1,4 +1,4 @@
-let appVersion = '0.8.2'
+let appVersion='0.8.3.1a',staged83='',staging83=false
 const notificationsEnabled = () => systemOn() && (noticeOn('messages') || noticeOn('tags'))
 
 window.__TAURI__.event.listen('notification-open', ({payload}) => {
@@ -23,7 +23,7 @@ $('main').prepend(upgrade)
 function showUpgrade(available) {
   upgrade.hidden=!available || localStorage.getItem('dismissed-update')===available.version
   if (upgrade.hidden) return
-  upgrade.innerHTML='<span>ВЕЛИКИЙ АДМИН ОБНОВИЛ ДО ВЕРСИИ '+esc(available.version)+'! СРОЧНО</span>'+
+  upgrade.innerHTML='<span>ВЕЛИКИЙ АДМИН ОБНОВИЛ ДО ВЕРСИИ '+esc(version83(available.version))+'! СРОЧНО</span>'+
     '<button type="button" class="installNow">ОБНОВЛЯТЬСЯ</button>'+btn('dismissUpgrade','x','Закрыть')
   upgrade.querySelector('.icon').onclick=()=>{
     localStorage.setItem('dismissed-update',available.version)
@@ -36,7 +36,7 @@ async function installVersion(available) {
   if(voice.info.room && !confirm('Во время обновления звонок завершится. Продолжить?'))return
   if((msg.value || image || reply) && !confirm('Черновик не сохранится при перезапуске. Обновить?'))return
   installing=true
-  box('Версия '+available.version,'<p id="updateStatus">Скачиваем и проверяем обновление…</p><small>Если исходный EXE недоступен, новая копия запустится из %LOCALAPPDATA%\\YopsToJmehel\\Launcher. Пересоздай ярлык в настройках.</small>')
+  box('Версия '+version83(available.version),'<p id="updateStatus">Скачиваем и проверяем обновление…</p><small>Если исходный EXE недоступен, новая копия запустится из %LOCALAPPDATA%\\YopsToJmehel\\Launcher. Пересоздай ярлык в настройках.</small>')
   const cancel=e=>e.preventDefault()
   modal.addEventListener('cancel',cancel)
   modal.inert=true
@@ -58,12 +58,19 @@ async function checkUpdates(manual=false){
   try{
     updateRequest ??= invoke('check_update').finally(()=>{updateRequest=null})
     const {current,available}=await updateRequest
-    appVersion=current
+    appVersion=version83(current)
     showUpgrade(available)
+    if(available&&!manual&&!staging83&&staged83!==available.version&&pref83('autoUpdate','1')==='1'&&!voice.info.room){
+      staging83=true
+      invoke('stage_update',{version:available.version}).then(()=>{
+        staged83=available.version
+        toast('Обновление готово. Новая версия запустится при следующем открытии YTJ.')
+      }).catch(()=>netLog('Не удалось подготовить обновление в фоне')).finally(()=>staging83=false)
+    }
     if(!manual || !progress.isConnected || !modal.open)return
-    if(!available){progress.textContent='Установлена последняя версия · '+current;return}
+    if(!available){progress.textContent='Установлена последняя версия · '+appVersion;return}
     const inCall=!!voice.info.room
-    box('Версия '+available.version,'<p class="changes">'+esc(available.notes || '')+'</p>'+
+    box('Версия '+version83(available.version),'<p class="changes">'+esc(available.notes || '')+'</p>'+
       (inCall?'<p>Заверши звонок перед обновлением.</p>':'<button type="button" class="primary" id="updateInstall">Обновить сейчас</button>')+
       act('close','Позже','','','swap'))
     const b=$('#updateInstall')

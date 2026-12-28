@@ -458,6 +458,70 @@ pub async fn socket(
     disconnect(net, id);
     Ok(())
 }
+// Keep the session in HttpOnly cookies and the Windows vault. Never return it to JS.
+#[tauri::command]
+pub async fn session_web(
+    window: tauri::WebviewWindow,
+    net: State<'_, Arc<Network>>,
+    route: usize,
+    action: String,
+) -> Result<bool, String> {
+    use tauri::webview::cookie::{Cookie, SameSite};
+    let domain = *HOSTS.get(route).ok_or(OFFLINE)?;
+    if window.label() != "main" {
+        return Err(OFFLINE.into());
+    }
+    let current = net.token.lock().unwrap().clone();
+    match action.as_str() {
+        "write" => {
+            if !current.is_empty() {
+                let cookie = Cookie::build(("yj", current.clone()))
+                    .domain(domain)
+                    .path("/")
+                    .http_only(true)
+                    .secure(true)
+                    .same_site(SameSite::None)
+                    .build();
+                window.set_cookie(cookie).map_err(|_| OFFLINE)?;
+            }
+        }
+        "read" => {
+            let url = format!("https://{domain}/api/me")
+                .parse()
+                .map_err(|_| OFFLINE)?;
+            let token = window
+                .cookies_for_url(url)
+                .map_err(|_| OFFLINE)?
+                .into_iter()
+                .find(|c| {
+                    c.name() == "yj" && c.http_only() == Some(true) && c.secure() == Some(true)
+                })
+                .map(|c| c.value().to_string())
+                .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
+                .ok_or("WebView2 не сохранил сеанс")?;
+            vault()
+                .and_then(|v| v.set_password(&token))
+                .map_err(|_| OFFLINE)?;
+            *net.token.lock().unwrap() = token;
+        }
+        "clear" => {
+            net.token.lock().unwrap().clear();
+            let _ = vault().and_then(|v| v.delete_credential());
+            for host in HOSTS {
+                let url = format!("https://{host}/api/me")
+                    .parse()
+                    .map_err(|_| OFFLINE)?;
+                for cookie in window.cookies_for_url(url).unwrap_or_default() {
+                    if cookie.name() == "yj" {
+                        let _ = window.delete_cookie(cookie);
+                    }
+                }
+            }
+        }
+        _ => return Err(OFFLINE.into()),
+    }
+    Ok(!current.is_empty())
+}
 // The fallback is a remote web client. Do not copy the native keyring cookie to it.
 #[tauri::command]
 pub async fn browser_fallback(app: tauri::AppHandle, route: usize) -> Result<(), String> {

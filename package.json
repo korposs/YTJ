@@ -1,6 +1,6 @@
 {
   "name": "yopstojmehel-desktop",
-  "version": "0.8.2",
+  "version": "0.8.3-1a",
   "private": true,
   "scripts": {
     "build": "tauri build",
