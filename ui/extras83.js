@@ -1,5 +1,5 @@
-// Client additions for 0.8.3.1a
-const feature83='0.8.3.1a'
+// Client additions for 0.8.34
+const feature83='0.8.34'
 const choice83=(label,key,pairs,selected)=>sel(label,key,pairs.map(([id,name])=>({id:String(id),name})),String(selected))
 const pref83=(k,d='')=>localStorage.getItem('ytj83-'+k)??d
 const save83=(k,v)=>localStorage.setItem('ytj83-'+k,v)
@@ -8,13 +8,45 @@ function notifyRoom(id){
   box('Уведомления · '+channel(id).name,choice83('Когда уведомлять','mode',[['all','Все сообщения'],['tags','Только упоминания'],['none','Ничего']],pref83(key,'all'))+'<small>Общие выключатели уведомлений имеют приоритет.</small>',({mode})=>{save83(key,mode);drawNav();topbar()})
 }
 function roomNotice(id){return pref83('notice-'+me+'-'+id,'all')}
-function canManage83(c){return c&&c.id!=='afk'&&(my().role==='owner'||(c.until?c.creator===me:admin()))}
+const permissionLabels={"invite":"Создавать приглашения","deleteMessages":"Удалять чужие сообщения","unpin":"Снимать чужие закрепы","move":"Перемещать между комнатами","disconnect":"Отключать от звонка","block":"Запрещать и возвращать доступ к голосу","create":"Создавать постоянные каналы","rename":"Переименовывать каналы","reorder":"Менять порядок каналов","access":"Менять доступ, пароль и лимит","view":"Видеть закрытые постоянные каналы","remove":"Удалять каналы с перепиской"}
+function permissionsDialog(scope,id){
+  const personal=scope==='user'
+  const target=personal?person(id):roles.find(r=>r.id===id)
+  if(!granular||my().role!=='owner'||!target||id===me||id==='owner')return
+  const base=personal?role(target):target
+  const titles={invite:'Чат и приглашения',move:'Голос',create:'Постоянные каналы'}
+  const fields=Object.entries(permissionLabels).map(([key,title])=>{
+    const inherited=personal?(base.permissions?.[key]??!!base.mod):!!base.mod
+    return (titles[key]?'<h3>'+titles[key]+'</h3>':'')+choice83(title,key,
+      [['inherit',(personal?'По роли':'Базовое')+' · '+(inherited?'да':'нет')],['true','Разрешить'],['false','Запретить']],target.permissions?.[key]??'inherit')
+  }).join('')
+  const description=personal?'Роль «'+esc(base.name)+'». Личные настройки важнее роли и сохраняются при её смене.':'Изменения затронут всех с этой ролью, кроме действий с личной настройкой. Базовые права соответствуют типу роли.'
+  box('Права · '+target.name,'<div id="rightsEditor"><small>'+description+'</small>'+fields+
+    '<small>Чужие временные каналы остаются под управлением создателя и владельца. Защита модераторов от отключения сохраняется.</small>'+
+    '<button type="button" class="row" id="resetRights">'+(personal?'Вернуть все права по роли':'Вернуть базовые права')+'</button></div>',values=>{
+      const permissions={}
+      for(const key of Object.keys(permissionLabels))if(values[key]!=='inherit')permissions[key]=values[key]==='true'
+      send({type:'permissions',scope,to:id,permissions})
+      return false
+    },'Сохранить права')
+  $('#rightsEditor').dataset.target=scope+':'+id
+  $('#resetRights').onclick=()=>document.querySelectorAll('#rightsEditor select').forEach(el=>{el.value='inherit'})
+}
+document.addEventListener('click',e=>{
+  const button=e.target.closest('[data-do=userRights],[data-do=roleRights],[data-do=voiceDisconnect]')
+  if(!button)return
+  e.stopImmediatePropagation();e.preventDefault()
+  const {do:action,id}=button.dataset
+  if(action==='voiceDisconnect'){send({type:'move',to:id,voice:''});modal.close()}
+  else permissionsDialog(action==='userRights'?'user':'role',id)
+},true)
+function canManage83(c,key='access'){return c&&c.id!=='afk'&&(my().role==='owner'||(c.until?c.creator===me:canDo(key)))}
 function roomEditor(kind,c){
   const checks=(key,items,ids)=>items.map(x=>'<label class="toggle">'+esc(x.name)+'<input type="checkbox" name="'+key+'" value="'+x.id+'" '+(ids.includes(x.id)?'checked':'')+'></label>').join('')
   const hrs=[['1','1 час'],['6','6 часов'],['24','Сутки'],['168','Неделя']]
-  if(admin())hrs.unshift(['0','Постоянный'])
+  if(canDo('create'))hrs.unshift(['0','Постоянный'])
   box(c?'Доступ · '+c.name:kind==='voice'?'Голосовая комната':'Текстовый канал',
-    (c?'':field('Название','name','','required maxlength=28')+choice83('Срок жизни','hours',hrs,admin()?0:6))+
+    (c?'':field('Название','name','','required maxlength=28')+choice83('Срок жизни','hours',hrs,canDo('create')?0:6))+
     '<small>'+(c?.until?'Истекает '+new Date(c.until).toLocaleString('ru')+'. ':'')+'После истечения срока канал и переписка удалятся. Владелец всегда имеет доступ.</small>'+
     (kind==='voice'?field('Лимит участников · 0 без ограничения','limit',String(c?.limit||0),'type=number min=0 max=100')+field(c?.password?'Новый пароль · оставь пустым, чтобы сохранить':'Пароль · необязательно','password','','type=password minlength=4 maxlength=64 autocomplete=new-password')+(c?.password?'<label class="toggle">Убрать пароль<input type="checkbox" name="clearPass"></label>':''):'')+
     '<label class="toggle">Только выбранные роли и люди<input type="checkbox" name="restrict" '+(c?.private||c?.role?'checked':'')+'></label><div id="allow83"><h3>Роли</h3>'+
@@ -103,6 +135,9 @@ function read83(id){
   }
 }
 function receive83(d){
+  if(d.type==='permissionsSaved'&&$('#rightsEditor')?.dataset.target===d.scope+':'+d.to){
+    modal.close();toast('Права сохранены')
+  }
   if(d.type==='trafficWarning'){
     const text=(d.official?'Cloudflare':'Оценка YTJ')+' · расход трафика достиг '+d.threshold+'% от '+d.gb+' ГБ'
     toast(text)

@@ -62,14 +62,45 @@ async function setDevice83(audio){
   if(!audio?.setSinkId)return
   try{await audio.setSinkId(pref83('sink'))}catch{toast('Не удалось выбрать устройство вывода')}
 }
+function filterControls34(){
+  const area=document.createElement('div')
+  area.className='filter34'
+  const value=voice.info.noise?pref83('filter','native'):'off'
+  area.innerHTML=choice83('Шумоподавление','filter',[['native','Системное'],['rn','RNNoise'],['off','Отключено']],value)+
+    '<label>Порог активации <output></output><input type="range" min="0" max="60" name="threshold"></label>'
+  const slider=area.querySelector('input'),filter=area.querySelector('select')
+  slider.value=Number(pref83('threshold',0))
+  const show=()=>area.querySelector('output').textContent=slider.value+'%'
+  show()
+  slider.oninput=()=>{show();save83('threshold',slider.value);voice.threshold34(+slider.value)}
+  filter.onchange=()=>{save83('filter',filter.value);voice.configure83()}
+  return area
+}
+function streamChanges34(prior,next,list){
+  if(!prior?.voice||prior.voice!==next?.voice)return
+  for(const u of list){
+    const old=person(u.id)
+    if(u.voice===next.voice&&old?.voice===next.voice&&!!old.live!==!!u.live)voice.streamTone(!!u.live,false)
+  }
+  if(prior.live&&next.live){
+    const before=prior.viewers||[],after=next.viewers||[]
+    if(after.some(id=>!before.includes(id)))voice.streamTone(true,true)
+    if(before.some(id=>!after.includes(id)))voice.streamTone(false,true)
+  }
+}
+document.addEventListener('keydown',e=>{
+  if(e.target.matches?.('.watch34')&&['Enter',' '].includes(e.key)){e.preventDefault();e.stopImmediatePropagation();watchDemo34(e.target.dataset.id)}
+},true)
+document.addEventListener('click',e=>{
+  const b=e.target.closest('.watch34')
+  if(b){e.preventDefault();e.stopImmediatePropagation();watchDemo34(b.dataset.id)}
+},true)
 async function soundSettings83(){
   let list=[]
   try{list=(await navigator.mediaDevices.enumerateDevices()).filter(x=>x.kind==='audiooutput'&&x.deviceId&&x.deviceId!=='default')}catch{}
   const toggle=(key,name,on='1')=>'<label class="toggle">'+name+'<input type="checkbox" name="'+key+'" '+(pref83(key,on)==='1'?'checked':'')+'></label>'
   box('Звук и AFK',
     choice83('Вывод звука','sink',[['','Системный по умолчанию'],...list.map((x,i)=>[x.deviceId,x.label||'Выход '+(i+1)])],pref83('sink'))+
-    choice83('Фильтр микрофона','filter',[['native','Системное подавление шума'],['rn','RNNoise · локально'],['off','Без фильтра']],pref83('filter','native'))+
-    '<label>Порог активации · <output id="gateValue">'+pref83('threshold',0)+'</output>%<input type="range" min="0" max="60" name="threshold" value="'+Number(pref83('threshold',0))+'"></label><progress id="gateMeter" max="100" value="0"></progress><small>0 отключает порог. Чем выше значение, тем громче нужно говорить.</small>'+
     choice83('Мой звук входа и выхода','tone',[['classic','Классика'],['soft','Мягкий'],['high','Хрусталь'],['off','Без звука']],pref83('tone','classic'))+
     toggle('peers','Звуки входа и выхода других участников')+
     toggle('rejoin','Возвращаться в звонок после обрыва до 90 секунд')+
@@ -80,7 +111,6 @@ async function soundSettings83(){
       for(const key of ['peers','rejoin'])save83(key,d[key]?'1':'0')
       await voice.configure83()
     })
-  $('#form [name=threshold]').oninput=e=>$('#gateValue').textContent=e.target.value
   $('#form [name=tone]').onchange=e=>voice.tone83(true,false,e.target.value)
 }
 if(nativeClient){

@@ -36,7 +36,23 @@ const voice = (() => {
       volume[id] = clamp(value)
     for (const id of JSON.parse(localStorage.getItem('muted-here') || '[]')) mutedLocally.add(id)
   } catch {}
-  let loaded83,filter83
+  let loaded83,filter83,monitor34
+  function stopMonitor(){
+    monitor34?.disconnect()
+    monitor34=null
+    if(mic&&capture?.listen)mic.getAudioTracks()[0].enabled=!silent()
+    const button=document.getElementById('monitor34')
+    if(button)button.textContent='Слышать себя'
+  }
+  function toggleMonitor(){
+    if(monitor34){stopMonitor();return false}
+    const chain=preview||capture
+    if(!chain?.listen)return false
+    wake()
+    monitor34=chain.listen()
+    if(chain===capture&&mic)mic.getAudioTracks()[0].enabled=true
+    return true
+  }
   function micChain83(stream,value){
     if(!ctx?.createAnalyser||typeof pref83==='undefined')return amplify(stream,value)
     const source=ctx.createMediaStreamSource(stream),meter=ctx.createAnalyser(),gate=ctx.createGain(),gain=ctx.createGain()
@@ -76,7 +92,13 @@ const voice = (() => {
       }catch{loaded83=null;if(!dead){toast('RNNoise недоступен. Включён системный фильтр.');stream.getAudioTracks()[0]?.applyConstraints({noiseSuppression:true}).catch(()=>{})}}
     }
     configure()
-    return {stream:out.stream,configure,set(n){gain.gain.setTargetAtTime(n,ctx.currentTime,.01)},close(){
+    return {stream:out.stream,configure,setThreshold(n){threshold=n},listen(){
+      const tap=ctx.createGain();tap.gain.value=1
+      gain.connect(tap);tap.connect(ctx.destination)
+      const local=ctx.createAnalyser();local.fftSize=2048
+      const samples=new Uint8Array(local.fftSize);tap.connect(local)
+      return {level(){local.getByteTimeDomainData(samples);return Math.min(100,samples.reduce((m,n)=>Math.max(m,Math.abs(n-128)),0)*2)},disconnect(){gain.disconnect(tap);tap.disconnect();local.disconnect()}}
+    },set(n){gain.gain.setTargetAtTime(n,ctx.currentTime,.01)},close(){
       dead=true;clearInterval(sample);reset();source.disconnect();meter.disconnect();gate.disconnect();gain.disconnect()
       out.stream.getTracks().forEach(t=>t.stop())
     }}
@@ -189,21 +211,26 @@ const voice = (() => {
     if (!stream.getAudioTracks().length || !ctx) return
     const node = ctx.createMediaStreamSource(stream),
       an = ctx.createAnalyser()
-    an.fftSize = 512
+    an.fftSize = 2048
     node.connect(an)
     const data = new Uint8Array(an.fftSize)
+    let until=0,display=0
     const timer = setInterval(() => {
       an.getByteTimeDomainData(data)
+      const peak=Math.min(100,data.reduce((max,n)=>Math.max(max,Math.abs(n-128)),0)*2)
+      const muted=id===me&&key!=='sample'&&silent()
+      if(!muted&&peak>=6)until=Date.now()+320
+      display=muted?0:Math.max(peak,display*.78)
       if (key === 'self' || key === 'sample') {
         const level = document.getElementById('micLevel')
         if (level)
-          level.value = Math.min(100, data.reduce((peak, n) => Math.max(peak, Math.abs(n - 128)), 0) * 2)
+          level.value = Math.round(muted&&monitor34?monitor34.level():display)
       }
-      const talk = data.some((n) => Math.abs(n - 128) > 9) && !(id === me && silent())
+      const talk = !muted && Date.now()<until
       document
         .querySelectorAll('[data-user="' + id + '"]')
         .forEach((el) => el.classList.toggle('speaking', talk && (flag('highlight') || !!el.closest?.('.speaker,.banner,.selfuser'))))
-    }, 115)
+    }, 45)
     outputs.set(key, {
       ...outputs.get(key),
       stop: () => {
@@ -237,7 +264,7 @@ const voice = (() => {
     return mute || deaf || room === 'afk' || (ptt && !held) || !mic
   }
   function controls(notify = true) {
-    if (mic) mic.getAudioTracks()[0].enabled = !silent()
+    if (mic) mic.getAudioTracks()[0].enabled = !silent()||!!(monitor34&&capture?.listen)
     if (capture) capture.stream.getAudioTracks()[0].enabled = !silent()
     for (const [key, o] of outputs)
       if (o.audio) {
@@ -623,6 +650,7 @@ const voice = (() => {
     } catch {}
   }
   function releaseMic() {
+    stopMonitor()
     const previous = mic
     capture?.close()
     capture = null
@@ -633,6 +661,7 @@ const voice = (() => {
     previous?.getTracks().forEach((t) => t.stop())
   }
   function stopTest() {
+    stopMonitor()
     sampleEpoch++
     drop('sample')
     preview?.close()
@@ -758,19 +787,23 @@ const voice = (() => {
     clearInterval(listenTimer)
     listenVisit=''
     epoch++
+    for(const cancel of pending.values())cancel({error:'Звонок завершён'})
+    pending.clear()
     relayRequest = null
     preferRelay = false
     pendingMic = false
     fault = ''
-    stopTest()
+    const cleanup=fn=>{try{fn()}catch{if(typeof netLog==='function')netLog('Пропущена ошибка при закрытии голосового потока')}}
+    cleanup(stopTest)
     room = ''
     recent = []
     deaf = false
     held = false
-    closeWatch()
-    stopScreen(false)
-    releaseMic()
-    for (const key of [...peers.keys(), ...outputs.keys()]) drop(key)
+    cleanup(closeWatch)
+    cleanup(()=>stopScreen(false))
+    cleanup(releaseMic)
+    for (const key of new Set([...peers.keys(), ...outputs.keys()])) cleanup(()=>drop(key))
+    peers.clear();outputs.clear()
   }
   async function share() {
     if (screen) return stopScreen()
@@ -938,12 +971,25 @@ const voice = (() => {
   }
   return {
     voiceQuality,
-    testMic,
+    testMic,toggleMonitor,stopMonitor,
+    streamTone(on,viewer){
+      if(!ctx||!sounds)return
+      const t=ctx.currentTime,notes=viewer?[820,1070]:[390,580,780]
+      if(!on)notes.reverse()
+      notes.forEach((hz,i)=>{
+        const at=t+i*.075,o=ctx.createOscillator(),g=ctx.createGain()
+        o.type='sine';o.frequency.value=hz
+        g.gain.setValueAtTime(.0001,at);g.gain.linearRampToValueAtTime(.036,at+.01)
+        g.gain.exponentialRampToValueAtTime(.0001,at+.17)
+        o.connect(g).connect(ctx.destination);o.start(at);o.stop(at+.18)
+      })
+    },
     tone83:tone,
     alert83(){tone(false,true);setTimeout(()=>tone(false,true),230)},
     restore83(v){mute=!!v.mute;deaf=!!v.deaf},
+    threshold34(n){capture?.setThreshold?.(n);preview?.setThreshold?.(n)},
     async configure83(){
-      noise=pref83('filter')!=='off'
+      noise=pref83('filter',noise?'native':'off')!=='off'
       localStorage.setItem('voice-noise',String(noise))
       applyProcessing()
       if(ctx?.setSinkId)await setDevice83(ctx)

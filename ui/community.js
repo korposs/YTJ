@@ -17,6 +17,7 @@ function updateTimers(){
   if(year8&&connected&&me&&my())checkAwards(my())
   const card=$('#progressProfile'),u=card&&person(card.dataset.member)
   if(u){
+    if(card.querySelector('.points34 b'))card.querySelector('.points34 b').textContent=balance34(u)
     const [total,best]=voiceTotals(u)
     card.querySelectorAll('.vStats:nth-child(2) b').forEach((el,i)=>el.textContent=duration(i?best:total))
     const row=card.querySelector('.awardRow')
@@ -54,7 +55,12 @@ function achievements(u,detail=false){
       '<div class="achievement '+(earned?'earned':'')+'"><b>'+icon+' '+name+(earned?' ✓':'')+'</b><small>'+note+'</small></div>').join(''):
       '<div class="awardRow">'+awardIcons(u)+'</div>')
 }
-function progressCard(u,detail=false){return year8?'<div id="progressProfile" '+(detail?'data-detail="true" ':'')+'data-member="'+u.id+'">'+achievements(u,detail)+'</div>':''}
+function balance34(u){
+  const p=u.points||{}
+  const intervals=k=>Math.floor(((p[k]||0)+(connected&&p[k+'Since']?Math.max(0,clockNow()-p[k+'Since']):0))/600000)
+  return 50*intervals('voice')+100*intervals('stream')
+}
+function progressCard(u,detail=false){return year8?'<div id="progressProfile" '+(detail?'data-detail="true" ':'')+'data-member="'+u.id+'">'+achievements(u,detail)+(u.id===me&&u.points?'<div class="points34">Баллы <b>'+balance34(u)+'</b></div><small>За 10 минут в голосе +50, за 10 минут эфира ещё +100. В AFK начисление приостанавливается.</small>':'')+'</div>':''}
 function progressDialog(){box('Статистика и достижения',progressCard(my(),true)+'<small>Время учитывается с обновления 0.8.0.</small>')}
 const awardCache=new Map()
 function checkAwards(u){
@@ -156,7 +162,8 @@ function attachmentButtons(m){
   return '<div class="attachments '+(items.length>1?'multi':'')+'">'+items.map((f,i)=>'<button type="button" class="media" data-do="view" data-id="'+m.id+'" data-index="'+i+'">'+mediaPreview(f.url,f.kind)+'</button>').join('')+'</div>'
 }
 function renderDraft(){
-  $('#draft').innerHTML=uploadList.map((f,i)=>(f.file&&f.kind==='image'&&f.file.type!=='image/gif'?act('edit83','Рисовать','pencil',String(i),'smallAction'):'')+'<button type="button" class="pending" data-do="removeFile" data-id="'+i+'" title="Убрать вложение">'+mediaPreview(f.url,f.kind)+' ×</button>').join('')+
+  $('#draft').innerHTML=uploadList.map((f,i)=>'<div class="draft34"><button type="button" class="thumb34" data-do="preview34" data-id="'+i+'">'+mediaPreview(f.url,f.kind)+'</button><span>'+esc(f.file?.name||'Вложение')+'</span><div>'+
+    btn('preview34','eye','Посмотреть',i)+(f.file&&f.kind==='image'&&f.file.type!=='image/gif'?btn('edit83','pencil','Рисовать',i):'')+btn('removeFile','trash','Убрать вложение',i,'red')+'</div></div>').join('')+
     (uploading?'<small>Загрузка…</small>':'')+(reply?'Ответ для '+esc(person(reply.by)?.name||'Удалённый пользователь'):'')+
     (uploadList.length||reply||uploading?btn('undraft','x','Сбросить'):'')
   image=uploadList[0]?.url||''
@@ -213,6 +220,32 @@ function showGallery(){
   }).join('')||'<p>Здесь пока нет вложений.</p>')+'</div><div class="pager8">'+(galleryPage.page?act('galleryPage','Новее','',String(galleryPage.page-1),'smallAction'):'')+' Страница '+(galleryPage.page+1)+(galleryPage.more?act('galleryPage','Старее','',String(galleryPage.page+1),'smallAction'):'')+'</div>')
 }
 let viewing=null
+async function photoAction34(f,copy){
+  try{
+    const url=mediaUrl(f.url)
+    const r=await fetch(url,{credentials:nativeClient&&desktop.browser?'include':'same-origin'})
+    if(!r.ok)throw Error()
+    const blob=await r.blob()
+    if(!/^image\/(png|jpeg|gif|webp)$/.test(blob.type))throw Error()
+    if(copy){
+      const bitmap=await createImageBitmap(blob)
+      if(bitmap.width*bitmap.height>32000000){bitmap.close();return toast('Изображение слишком большое для буфера')}
+      const canvas=document.createElement('canvas')
+      canvas.width=bitmap.width;canvas.height=bitmap.height
+      canvas.getContext('2d').drawImage(bitmap,0,0);bitmap.close()
+      const png=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'))
+      await navigator.clipboard.write([new ClipboardItem({'image/png':png})])
+      toast('Фото скопировано')
+    }else if(nativeClient){
+      const name=await invoke('save_photo',new Uint8Array(await blob.arrayBuffer()))
+      toast('В загрузках · '+name)
+    }else{
+      const a=document.createElement('a')
+      a.href=URL.createObjectURL(blob);a.download='YTJ-'+Date.now()+'.'+blob.type.split('/')[1]
+      a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+    }
+  }catch{toast(copy?'Не удалось скопировать. Проверь доступ к буферу обмена.':'Не удалось скачать фото')}
+}
 function browseFiles(items,index,back=false){
   const f=items[index]
   if(!f)return
@@ -220,7 +253,12 @@ function browseFiles(items,index,back=false){
   const src=esc(mediaUrl(f.url)),tag=f.kind==='audio'?'audio':'video'
   const view=f.kind==='image'?'<img class="large" src="'+src+'">':'<'+tag+' controls autoplay class="playback" src="'+src+'"></'+tag+'>'
   box('Вложение '+(index+1)+' из '+items.length,view+'<div class="pager8" id="browseFiles">'+(items.length>1?act('flip','← Назад','','-1','smallAction'):'')+(back?act('backGallery','К галерее','','','smallAction'):'')+(items.length>1?act('flip','Далее →','','1','smallAction'):'')+'</div>')
-  if(f.kind==='image')zoom83($('#form .large'))
+  if(f.kind==='image'){
+    zoom83($('#form .large'))
+    $('#browseFiles').insertAdjacentHTML('beforebegin','<div class="photoActions34"><button type="button" class="smallAction" id="download34">Скачать</button><button type="button" class="smallAction" id="copy34">Копировать фото</button></div>')
+    $('#download34').onclick=()=>photoAction34(f,false)
+    $('#copy34').onclick=()=>photoAction34(f,true)
+  }
 }
 function flip(direction){
   const {items,index,back}=viewing
@@ -335,7 +373,8 @@ document.addEventListener('click',async e=>{
     const m=(contextPage?.items||historyMap[current])?.find(x=>x.id===+id)||pinList().find(x=>x.id===+id)
     if(m?.by===me)editPost(m,current)
   }
-  if(a==='removeFile'){if(uploadList[+id]?.file)URL.revokeObjectURL(uploadList[+id].url);uploadList.splice(+id,1);draft()}
+  if(a==='preview34')browseFiles(uploadList,+id)
+  if(a==='removeFile'&&!uploading){if(uploadList[+id]?.file)URL.revokeObjectURL(uploadList[+id].url);uploadList.splice(+id,1);draft()}
   if(a==='gallery8')openGallery()
   if(a==='galleryPage')openGallery(+id)
   if(a==='openMedia')browseFiles(galleryItems(),+id,true)

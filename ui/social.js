@@ -125,7 +125,7 @@ function voiceOrder() {
   } catch { return list }
 }
 function moveVoice(id,target,after) {
-  if (!admin() || !connected || id===target) return
+  if (!canDo("reorder") || !connected || id===target) return
   const kind=channel(id)?.type
   if(kind==='text')return send({type:'reorderText',id,target,after})
   const ids = voiceOrder().map(c=>c.id)
@@ -147,7 +147,7 @@ function resetDrag() {
 roomNav.addEventListener('pointerdown', e=>{
   const b = e.target.closest('.chan[data-do="voice"],.chan[data-do="text"]')
   suppressClick = false
-  if (!b || !admin() || e.button!==0 || !e.isPrimary || e.pointerType==='touch') return
+  if (!b || !canDo("reorder") || e.button!==0 || !e.isPrimary || e.pointerType==='touch') return
   dragRoom = {kind:b.dataset.do,id:b.dataset.id,x:e.clientX,y:e.clientY,pointer:e.pointerId}
 })
 document.addEventListener('pointermove',e=>{

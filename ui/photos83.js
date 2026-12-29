@@ -42,8 +42,9 @@ async function paint83(index){
   if(uploading)return
   const f=uploadList[index],img=await createImageBitmap(f.file,{imageOrientation:'from-image'})
   if(uploadList[index]!==f){img.close();return}
-  box('Редактор фотографии','<div class="tools83">'+choice83('Инструмент','tool',[['pen','Кисть'],['erase','Ластик'],['text','Текст'],['crop','Обрезать']],'pen')+field('Цвет','ink','#a33aff','type=color')+field('Толщина','width','10','type=range min=1 max=80')+'</div><input name="caption" placeholder="Текст на фото" hidden maxlength=100><div id="actions83"></div><canvas id="paint83"></canvas><small>Проведи по фото. Для обрезки выдели область, для текста нажми в нужной точке. Сохранение в PNG, до 2560 пикселей.</small>',async()=>{
+  box('Редактор фотографии','<div class="tools83">'+choice83('Инструмент','tool',[['pen','Кисть'],['erase','Ластик'],['text','Текст'],['crop','Обрезать']],'pen')+field('Цвет','ink','#a33aff','type=color')+field('Толщина','width','10','type=range min=1 max=80')+'</div><div id="actions83"></div><div id="sheet34"><canvas id="paint83"></canvas></div><small>Проведи по фото. Для обрезки выдели область, для текста нажми на фото. Перетащи надпись или дважды нажми для правки. Ctrl+Z / Ctrl+Y. Сохранение в PNG, до 2560 пикселей.</small>',async()=>{
     if(uploadList[index]!==f||uploading)return
+    finishText();selected=null;show()
     const blob=await new Promise(r=>canvas.toBlob(r,'image/png'))
     if(!blob||blob.size>12582912)throw Error('Фото больше 12 МБ. Уменьши его обрезкой.')
     URL.revokeObjectURL(f.url);f.file=new File([blob],'edited.png',{type:'image/png'});f.url=URL.createObjectURL(blob);draft()
@@ -52,13 +53,72 @@ async function paint83(index){
   const ratio=Math.min(1,2560/Math.max(img.width,img.height))
   const ops=[],redo=[]
   let active=null
-  form.tool.onchange=()=>{form.caption.hidden=form.tool.value!=='text'}
+  let objects=new Map(),selected=null,editor=null,drag=null,serial=0
+  const sheet=$('#sheet34')
+  const font=o=>'bold '+Math.max(14,o.width*4)+'px sans-serif'
+  function change(op){
+    ops.push(op);redo.length=0;redraw()
+  }
+  function finishText(cancel=false){
+    if(!editor)return
+    const {input,object}=editor
+    editor=null
+    const text=input.value.trim()
+    input.remove();canvas.tabIndex=-1;canvas.focus({preventScroll:true})
+    if(!cancel&&text!==object.text&&(text||objects.has(object.id)))change({...object,text})
+    else show()
+  }
+  function editText(object){
+    const input=document.createElement('input')
+    input.type='text';input.maxLength=100;input.placeholder='Текст';input.value=object.text
+    editor={input,object}
+    input.className='object34'
+    const ratio=canvas.clientWidth/canvas.width
+    Object.assign(input.style,{left:Math.min(Math.max(0,canvas.clientWidth-140),object.x*ratio)+'px',top:Math.max(0,object.y*ratio-4)+'px',color:object.ink,fontSize:Math.max(15,object.width*4*ratio)+'px'})
+    input.onkeydown=e=>{
+      if(['Escape','Enter'].includes(e.key)){e.preventDefault();e.stopPropagation();finishText(e.key==='Escape')}
+    }
+    input.onblur=()=>finishText()
+    sheet.append(input);input.focus();input.select();show()
+  }
+  function hit(x,y){
+    return [...objects.values()].reverse().find(o=>{
+      g.font=font(o)
+      return x>=o.x-5&&x<=o.x+g.measureText(o.text).width+5&&y>=o.y-5&&y<=o.y+Math.max(14,o.width*4)+5
+    })
+  }
+  form.tool.onchange=()=>{selected=null;show()}
+  for(const field of [form.ink,form.width])field.addEventListener('change',()=>{
+    const o=objects.get(selected)
+    if(o)change({...o,ink:form.ink.value,width:+form.width.value})
+  })
+  const listener=new AbortController()
+  modal.addEventListener('close',()=>listener.abort(),{once:true})
+  document.addEventListener('keydown',e=>{
+    if(!canvas.isConnected||!modal.open)return
+    if(editor||active||drag)return
+    const key=e.code
+    if((e.ctrlKey||e.metaKey)&&['KeyZ','KeyY'].includes(key)){
+      e.preventDefault();selected=null;$('#actions83').children[key==='KeyY'||e.shiftKey?1:0].click()
+    }else if(key==='Delete'&&objects.has(selected)){
+      e.preventDefault();change({...objects.get(selected),text:''});selected=null
+    }
+  },{signal:listener.signal})
   function redraw(){
     let base=document.createElement('canvas')
     base.width=Math.max(1,Math.round(img.width*ratio));base.height=Math.max(1,Math.round(img.height*ratio))
     base.getContext('2d').drawImage(img,0,0,base.width,base.height)
     layer.width=base.width;layer.height=base.height
+    objects.clear()
     for(const op of ops){
+      if(op.tool==='text'){
+        if(op.text)objects.set(op.id,{...op});else objects.delete(op.id)
+        continue
+      }
+      for(const o of objects.values()){
+        if(op.tool==='crop'){o.x-=op.x;o.y-=op.y}
+        if(op.tool==='rotate')[o.x,o.y]=[base.height-o.y-Math.max(14,o.width*4),o.x]
+      }
       const {tool,points,ink,width,text}=op
       if(tool==='crop'||tool==='rotate'){
         for(const target of [base,layer]){
@@ -79,6 +139,15 @@ async function paint83(index){
   }
   function show(){
     g.clearRect(0,0,canvas.width,canvas.height);g.drawImage(canvas.base,0,0);g.drawImage(layer,0,0)
+    for(const o of objects.values()){
+      if(editor?.object.id===o.id)continue
+      g.save();g.textBaseline='top';g.font=font(o);g.fillStyle=o.ink;g.fillText(o.text,o.x,o.y)
+      if(o.id===selected){
+        g.strokeStyle='#ad81ff';g.lineWidth=Math.max(1,canvas.width/canvas.clientWidth);g.setLineDash([6,4])
+        g.strokeRect(o.x-4,o.y-4,g.measureText(o.text).width+8,Math.max(14,o.width*4)+8)
+      }
+      g.restore()
+    }
   }
   function stroke(op){
     const {tool,points,ink,width,text}=op
@@ -101,12 +170,29 @@ async function paint83(index){
   canvas.onpointerdown=e=>{
     if(e.button||active)return
     const tool=form.tool.value
-    if(tool==='text'&&!form.caption.value)return form.caption.focus()
-    active={tool,points:[point(e)],ink:form.ink.value,width:+form.width.value,text:form.caption.value}
+    e.preventDefault();finishText()
+    const [x,y]=point(e),o=hit(x,y)
+    if(o&&tool==='text'){
+      selected=o.id;form.ink.value=o.ink;form.width.value=o.width
+      drag={o,x,y,ox:o.x,oy:o.y};canvas.setPointerCapture(e.pointerId);show();return
+    }
+    selected=null
+    if(tool==='text'){
+      selected=++serial
+      editText({id:selected,tool,x,y,ink:form.ink.value,width:+form.width.value,text:''});return
+    }
+    active={tool,points:[[x,y]],ink:form.ink.value,width:+form.width.value}
     canvas.setPointerCapture(e.pointerId)
     if(tool!=='crop'){stroke(active);show()}
   }
+  canvas.ondblclick=e=>{const o=hit(...point(e));if(o&&form.tool.value==='text')editText(o)}
   canvas.onpointermove=e=>{
+    if(drag){
+      const [x,y]=point(e)
+      drag.o.x=Math.max(0,Math.min(canvas.width-10,drag.ox+x-drag.x))
+      drag.o.y=Math.max(0,Math.min(canvas.height-12,drag.oy+y-drag.y))
+      show();return
+    }
     if(!active)return
     const pt=point(e)
     if(active.tool==='crop'){
@@ -117,6 +203,11 @@ async function paint83(index){
     }
   }
   canvas.onpointerup=e=>{
+    if(drag){
+      const {o,ox,oy}=drag;drag=null
+      if(o.x!==ox||o.y!==oy)change({...o})
+      return
+    }
     if(!active)return
     const op=active;active=null
     if(op.tool==='crop'){
@@ -126,6 +217,6 @@ async function paint83(index){
     }
     ops.push(op);redo.length=0;redraw()
   }
-  canvas.onpointercancel=()=>{active=null;redraw()}
+  canvas.onpointercancel=()=>{drag=null;active=null;redraw()}
   modal.addEventListener('close',()=>img.close(),{once:true});redraw()
 }

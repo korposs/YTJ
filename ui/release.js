@@ -1,4 +1,4 @@
-let appVersion='0.8.3.1a',staged83='',staging83=false
+let appVersion='0.8.34',staged83='',staging83=false
 const notificationsEnabled = () => systemOn() && (noticeOn('messages') || noticeOn('tags'))
 
 window.__TAURI__.event.listen('notification-open', ({payload}) => {

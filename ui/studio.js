@@ -111,7 +111,7 @@ function settingsLayout(){
   const pages=groups.map(()=>document.createElement('section'))
   for(const el of [...form.children]){
     if(el===nav||el.tagName==='H2')continue
-    pages[el.matches('[data-do=input],.toggle,p')?1:0].append(el)
+    pages[el.matches('[data-do=input],[data-do=voice83],[data-do=keys83],.toggle,p')?1:0].append(el)
   }
   form.append(...pages)
   appearance.mount(pages[3])
@@ -130,14 +130,17 @@ function settingsLayout(){
     pages.forEach((p,i)=>{p.hidden=i!==index;nav.children[i].classList.toggle('isActive',i===index)})
   }
   Array.from(nav.children).forEach((b,i)=>b.onclick=()=>select(i))
-  // Keep the existing microphone shortcut available on the first screen as well.
-  pages[0].querySelector('[data-do=profile]')?.insertAdjacentHTML('afterend',act('input','Микрофон и проверка звука','mic'))
+  const micButton=pages[1].querySelector('[data-do=input]')
+  pages[1].prepend(micButton,filterControls34())
+  pages[1].append(pages[1].querySelector('[data-do=voice83]'))
   if(year8)pages[0].insertAdjacentHTML('beforeend',act('progress8','Статистика и достижения','signal')+act('recovery8','Резервный код для входа','lock'))
   windowsSettings(pages[0])
   if(nativeClient){
     pages[0].insertAdjacentHTML('beforeend','<label class="toggle">Готовить обновления в фоне и применять при следующем запуске<input id="auto83" type="checkbox" '+(pref83('autoUpdate','1')==='1'?'checked':'')+'></label>')
     $('#auto83').onchange=e=>save83('autoUpdate',e.target.checked?'1':'0')
   }
+  const exit=pages[0].querySelector('[data-do=logout]')
+  if(exit)pages[0].append(exit)
   select(0)
   pages[1].querySelectorAll('[data-sound]').forEach(button=>button.onclick=()=>{
     const [device,value]=button.dataset.sound.split('-')
@@ -154,7 +157,7 @@ function settingsLayout(){
 }
 function accessDialog(id){
   const c=channel(id)
-  if(!c||!admin())return
+  if(!canManage83(c,'access'))return
   if(!studioEnabled)return toast('Обнови сервер для настройки доступа')
   const list=(key,items,ids)=>items.map(x=>'<label class="toggle">'+esc(x.name)+'<input type="checkbox" name="'+key+'" value="'+x.id+'" '+(ids.includes(x.id)?'checked':'')+'></label>').join('')
   box('Доступ к #'+c.name,'<label class="toggle">Закрытый канал<input type="checkbox" name="private" '+(c.private||c.role?'checked':'')+'></label>'+
@@ -244,6 +247,11 @@ function memberClick(id){
     return
   }
   clickUser=''
+  watchDemo34(id)
+}
+function watchDemo34(id){
+  const u=person(id)
+  if(!u?.live)return toast('Эфир завершён')
   voice.wake()
   if(my().voice && u.voice===my().voice)return voice.watch(id)
   const row=Array.from(document.querySelectorAll('.chan[data-do=voice]')).find(el=>el.dataset.id===u.voice)
@@ -345,6 +353,7 @@ jumpObserver.observe($('#chat'))
 let draftKind='image'
 const mediaUrl=path=>nativeClient?desktop.image(path):path
 function mediaPreview(path,kind){
+  if(kind==='video')return '<span class="video34"><video preload="metadata" playsinline muted src="'+esc(mediaUrl(path))+'#t=0.1"></video><b>▶</b></span>'
   if(kind==='audio'||kind==='video')return '<span class="clip">'+I(kind==='audio'?'volume-2':'monitor')+(kind==='audio'?'Аудио':'Видео')+' · Открыть</span>'
   return '<img src="'+esc(mediaUrl(path))+'" alt="Вложение">'
 }

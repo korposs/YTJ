@@ -443,8 +443,8 @@ pub async fn socket(
         loop {
             tokio::select! {
                 packet=rx.recv()=>match packet {
-                    Some(text)=>if ws.send(Message::Text(text.into())).await.is_err(){break},
-                    None=>{let _=ws.close(None).await;break},
+                    Some(text)=>if !matches!(timeout(Duration::from_secs(8),ws.send(Message::Text(text.into()))).await,Ok(Ok(()))){break},
+                    None=>{let _=timeout(Duration::from_secs(1),ws.close(None)).await;break},
                 },
                 frame=ws.next()=>match frame {
                     Some(Ok(Message::Text(t)))=>if events.send(json!({"data":t.as_str()})).is_err(){break},

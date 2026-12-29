@@ -38,6 +38,8 @@ const person = (id) => members.find((u) => u.id === id),
   channel = (id) => channels.find((c) => c.id === id),
   role = (u) => roles.find((r) => r.id === u.role) || {},
   admin = (u = my()) => u.role === 'owner' || role(u).mod
+let granular=false
+const canDo=key=>my()?.role==='owner'||(my()?.permissions?.[key]??role(my()).permissions?.[key]??!!role(my()).mod)
 const modal = $('#modal'),
   msg = $('#msg'),
   log = $('#scroll'),
@@ -49,6 +51,7 @@ function toast(t) {
   timer = setTimeout(() => ($('#toast').hidden = true), 4100)
 }
 function box(title, inner, submit, button = 'Сохранить') {
+  if($('#micControls'))voice.stopTest()
   modal.innerHTML = `<form id="form"><h2>${esc(title)}${btn('close', 'x', 'Закрыть')}</h2>${inner}${submit ? `<button class="primary" type="submit">${button}</button>` : ''}</form>`
   if (!modal.open) modal.showModal()
   $('#form').onsubmit = async (e) => {
@@ -77,18 +80,18 @@ function avatar(u, size = 38, status = false) {
   const color = u.color || '#cfa3ff'
   return `<span class="avatar" data-user="${u.id}" style="width:${size}px;height:${size}px;background:linear-gradient(135deg,${color},#443069);font-size:${size * 0.44}px">${u.avatar ? `<img src="${esc(desktop.image(u.avatar))}" alt="">` : esc([...u.name][0].toUpperCase())}${status ? presenceDot(u) : ''}</span>`
 }
-const crown = (u) =>
+const crown = (u) => u.bot ? '<small class=xxlBadge>БОТ</small>' :
   u.role === 'owner' ? `<span class="gold" title="Владелец">${I('crown', 15)}</span>` : ''
-const live = (u) => (u.live ? '<small class="live">ЭФИР</small>' : '')
+const live = u=>u.live?(u.id===me?'<small class="live">ЭФИР</small>':'<span class="watch34" role="button" tabindex="0" data-do="watchDemo" data-id="'+u.id+'">вотч демо</span>'):''
 function drawNav() {
   const saved = $('#nav').scrollTop
   $('#nav').innerHTML =
-    `${admin() ? act('invite', 'Пригласить друзей', 'user-round-plus', '', 'invite') : ''}` +
+    `${canDo('invite') ? act('invite', 'Пригласить друзей', 'user-round-plus', '', 'invite') : ''}` +
     ['text', 'voice']
       .map((type) => {
         const list = type === 'voice' ? voiceOrder() : channels.filter((c) => c.type === type)
         return (
-          `<div class="section"><button data-do="fold" data-id="${type}">${I(fold[type] ? 'chevron-right' : 'chevron-down', 15)}${type === 'text' ? 'Текстовые каналы' : 'Голосовые каналы'}</button>${btn('channel','plus',admin()?'Создать канал':'Создать временный канал',type)}</div>` +
+          `<div class="section"><button data-do="fold" data-id="${type}">${I(fold[type] ? 'chevron-right' : 'chevron-down', 15)}${type === 'text' ? 'Текстовые каналы' : 'Голосовые каналы'}</button>${btn('channel','plus',canDo('create')?'Создать канал':'Создать временный канал',type)}</div>` +
           (fold[type]
             ? ''
             : list
@@ -109,7 +112,7 @@ function drawNav() {
       })
       .join('')
   $('#nav').scrollTop = saved
-  if (admin()) for (const b of roomNav.querySelectorAll('[data-do="voice"]')) {
+  if (canDo('reorder')) for (const b of roomNav.querySelectorAll('[data-do="voice"]')) {
     b.classList.add('movable')
     b.title = 'Перетащи, чтобы изменить порядок'
   }
@@ -212,7 +215,7 @@ function drawChat(force = false) {
     (filtered.length
       ? filtered
           .map((m,i) => {
-            const previous=filtered[i-1], compact=!pins && !query && previous?.by===m.by && m.at-previous.at<300000 && dayLabel(m.at)===dayLabel(previous.at)
+            const previous=filtered[i-1], compact=m.by!=="system-xxl" && !pins && !query && previous?.by===m.by && m.at-previous.at<300000 && dayLabel(m.at)===dayLabel(previous.at)
             const u = person(m.by) || {id:m.by,name:'Удалённый пользователь',color:'#a9a4bb'},
               day = dayLabel(m.at),
               prev = list.find((x) => x.id === m.reply),
@@ -224,7 +227,7 @@ function drawChat(force = false) {
               `<article id="m${m.id}" class="${compact?'compact':''}"><button data-do="member" data-id="${u.id}">${avatar(u, 42)}</button><div class="body">
  ${m.reply ? `<button class="quote" data-do="jump" data-id="${m.reply}">${I('reply', 14)} <b>${esc(person(prev?.by)?.name)}</b> ${esc(prev?prev.body.slice(0,55)||'Вложение':'К исходному сообщению')}</button>` : ''}
  <div class="line"><button class="name" data-do="member" data-id="${u.id}" ${nickAttributes(u,1)}>${esc(u.name)}</button>${crown(u)}<time>${new Date(m.at).toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' })}</time>${m.pin ? I('pin', 14) : ''}</div>
- ${m.body ? `<div class="content">${richText(m)}</div>` : ''}${details83(m)}${m.edited?'<small class="edited8">'+(m.editedBy!==m.by?'изменено владельцем':'изменено')+'</small>':''}${m.image?attachmentButtons(m):''}
+ ${m.body ? `<div class="content">${m.by==="system-xxl"?xxlCard(m):richText(m)}</div>` : ''}${details83(m)}${m.edited?'<small class="edited8">'+(m.editedBy!==m.by?'изменено владельцем':'изменено')+'</small>':''}${m.image?attachmentButtons(m):''}
  <div class="reacts">${Object.entries(m.react)
    .filter(([, v]) => v.length)
    .map(
@@ -234,7 +237,7 @@ function drawChat(force = false) {
    .join(
      '',
    )}${Object.values(m.react).some((v) => v.length) ? btn('react', iconSmile, 'Ещё реакция', m.id) : ''}</div>
- </div><div class="msgbar">${year8&&m.by===me?btn('editPost','pencil','Изменить',m.id):''}${btn('react', iconSmile, 'Реакция', m.id)}${btn('reply', 'reply', 'Ответить', m.id)}${!m.pin || admin() || m.pinnedBy===me ? btn('pin', 'pin', m.pin?'Открепить':'Закрепить', m.id) : ''}${me === u.id || admin() ? btn('delete', 'trash', 'Удалить', m.id) : ''}</div></article>`
+ </div><div class="msgbar">${year8&&m.by===me?btn('editPost','pencil','Изменить',m.id):''}${btn('react', iconSmile, 'Реакция', m.id)}${btn('reply', 'reply', 'Ответить', m.id)}${!m.pin || canDo('unpin') || m.pinnedBy===me ? btn('pin', 'pin', m.pin?'Открепить':'Закрепить', m.id) : ''}${me === u.id || canDo('deleteMessages') ? btn('delete', 'trash', 'Удалить', m.id) : ''}</div></article>`
             )
           })
           .join('')
@@ -297,7 +300,9 @@ function receive(d) {
     }
     const first = !my(),
       prior = my()?.voice
-    const changedAuthors=d.members.length!==members.length || d.members.some((m,i)=>m.gradient?.end!==members[i]?.gradient?.end || m.gradient?.angle!==members[i]?.gradient?.angle || ['name','color','avatar','role','nickFont'].some(k=>m[k]!==members[i]?.[k]))
+    granular=!!d.granular
+    const changedAuthors=JSON.stringify(my()?.permissions)!==JSON.stringify(d.members.find(m=>m.id===d.me)?.permissions)||JSON.stringify(roles)!==JSON.stringify(d.roles)||d.members.length!==members.length || d.members.some((m,i)=>m.gradient?.end!==members[i]?.gradient?.end || m.gradient?.angle!==members[i]?.gradient?.angle || ['name','color','avatar','role','nickFont'].some(k=>m[k]!==members[i]?.[k]))
+    if(!first&&connected&&typeof streamChanges34==='function')streamChanges34(my(),d.members.find(x=>x.id===d.me),d.members)
     ;({ me, members, channels, roles } = d)
     studioState(d)
     sharedOrder = !!d.channelOrder
@@ -480,9 +485,10 @@ function connect() {
     }
     connected = false
     if (voice.info.room && voice.info.room !== 'afk') previousVoice = voice.info.room
-    dropped83(e,kind)
-    voice.clear()
-    drawControls()
+    try{dropped83(e,kind)}catch{netLog('Не удалось показать уведомление об обрыве')}
+    try{voice.clear();drawControls()}catch{netLog('Ошибка остановки звонка')}
+    document.querySelectorAll('.channelMenu').forEach(el=>el.remove())
+    document.querySelectorAll('video:fullscreen').forEach(()=>document.exitFullscreen().catch(()=>{}))
     if (e.code === 4001) return pauseSession(e.reason)
     if(usePoll&&!socket.isPoll){
       if(typeof desktop!=='undefined')desktop.route=Number(localStorage.getItem('route'))===1?1:0
@@ -618,10 +624,11 @@ function levelControl(title, initial, apply) {
   return label
 }
 function member(id) {
+  if(person(id)?.bot)return box('XXL · БОТ',avatar(person(id),72,true)+'<p>В сети · Системный бот YTJ</p><p>Показываю рейтинги по всем каналам и рассказываю об обновлениях. Введи /xxl в чате.</p>')
   if(!person(id))return toast('Аккаунт удалён')
   const u = person(id),
     r = role(u),
-    canMod = admin() && u.id !== me && u.role !== 'owner' && (!admin(u) || my().role === 'owner')
+    canMod = u.id !== me && u.role !== 'owner' && (!admin(u) || my().role === 'owner')
   box(
     'Профиль',
     `<div class="banner">${u.banner ? `<img src="${esc(desktop.image(u.banner))}">` : ''}${u.avatar ? `<button type="button" class="zoomAvatar" data-do="portrait" data-id="${id}" aria-label="Открыть аватар">${avatar(u, 68, true)}</button>` : avatar(u,68,true)}</div>
@@ -629,8 +636,10 @@ function member(id) {
  ${id === me ? act('profile', 'Изменить профиль', 'pencil') : ''}
  ${id !== me ? '<div id="volume"></div>' : ''}
  ${u.live && u.voice === my().voice ? act('watch', 'Смотреть эфир', 'monitor', id) : ''}
- ${canMod ? act('block', u.blocked ? 'Разрешить голос' : 'Отключить голос на сервере', 'mic-off', id) : ''}
- ${canMod && u.voice ? sel('Переместить в канал', 'move', [...channels.filter((c) => c.type === 'voice'), { id: '', name: 'Отключить от голоса' }], u.voice) : ''}
+ ${canMod && canDo('block') ? act('block', u.blocked ? 'Разрешить голос' : 'Отключить голос на сервере', 'mic-off', id) : ''}
+ ${canMod && u.voice && canDo('move') ? sel('Переместить в канал','move',[{id:'-',name:'Выбрать канал'},...channels.filter(c=>c.type==='voice'&&c.id!==u.voice&&!c.password)],'-') : ''}
+ ${canMod && u.voice && canDo('disconnect') ? act('voiceDisconnect','Отключить от голоса','mic-off',id) : ''}
+ ${canMod && granular && my().role==='owner'?act('userRights','Права участника','shield',id):''}
  ${
    canMod && my().role === 'owner'
      ? sel(
@@ -648,6 +657,7 @@ function member(id) {
     const target = $('[name=' + type + ']')
     if (target)
       target.onchange = () => {
+        if(type==='move'&&target.value==='-')return
         send({ type, to: id, [type === 'assign' ? 'role' : 'voice']: target.value })
         modal.close()
       }
@@ -673,6 +683,7 @@ function refreshMicDialog() {
           ? input.label || 'Микрофон подключён'
           : 'Для проверки выбери устройство и нажми кнопку ниже.')
   message.classList.toggle('micWarning', !!input.fault && !busy)
+  $('#monitor34').disabled=busy||(!input.active&&inRoom)
   $('#micAction').disabled = busy
   $('#micAction').textContent = busy
     ? 'Подключаем…'
@@ -714,6 +725,20 @@ function micDialog() {
     '<div id="micControls"><p id="micMessage" role="status"></p><label>Устройство ввода<select id="micDevices"><option value="">Системный по умолчанию</option></select></label><small id="micHint" hidden>Браузер может скрывать список до получения разрешения.</small><progress max="100" value="0" id="micLevel" aria-label="Уровень микрофона" hidden></progress><p id="micNote"></p><button type="button" class="primary" id="micAction"></button></div>',
   )
   $('#micLevel').before(levelControl('Громкость микрофона', voice.gain, voice.adjustMic))
+  $('#micLevel').after(filterControls34())
+  $('#micNote').after(Object.assign(document.createElement('button'),{id:'monitor34',type:'button',className:'row',textContent:'Слышать себя'}))
+  $('#monitor34').after(Object.assign(document.createElement('small'),{textContent:'Только в наушниках. Проверка не снимает мут и отключается при закрытии.'}))
+  $('#monitor34').onclick=async e=>{
+    const button=e.currentTarget
+    voice.wake()
+    if(!voice.input.active&&!voice.input.testing){
+      button.disabled=true
+      await voice.testMic($('#micDevices').value)
+      if(!button.isConnected||!modal.open)return
+      refreshMicDialog()
+    }
+    button.textContent=voice.toggleMonitor()?'Остановить самопрослушивание':'Слышать себя'
+  }
   refreshMicDialog()
   loadInputs()
   $('#micAction').onclick = async () => {
@@ -753,7 +778,7 @@ function prefs() {
       act('tray', 'Свернуть в трей', 'monitor') +
       act('route', 'Сменить адрес · ' + (desktop.route ? 'pages.dev' : 'workers.dev'), 'signal') +
       [
-        ['noise', 'Шумоподавление'],
+
         ['sounds', 'Звуки входа и выхода'],
         ['ptt', 'Говорить по клавише V'],
       ]
@@ -772,12 +797,12 @@ function rolesMenu() {
     roles
       .map(
         (r) =>
-          `<div class="line" style="color:${r.color}">${I('shield', 16)} ${esc(r.name)} ${r.mod ? ' · модерация' : ''}</div>`,
+          `<div class="line" style="color:${r.color}">${I('shield', 16)} ${esc(r.name)} ${r.mod ? ' · модератор' : ''}${granular&&r.id!=='owner'?btn('roleRights','shield','Права роли '+r.name,r.id):''}</div>`,
       )
       .join('') +
       field('Новая роль', 'name', '', 'required maxlength=24') +
       field('Цвет роли', 'color', '#b47cff', 'type=color') +
-      '<label class="toggle">Права модератора<input type=checkbox name=mod></label><p>Назначить роль можно в профиле участника.</p>',
+      '<label class="toggle">Базовые права и защита модератора<input type=checkbox name=mod></label><p>Назначить роль можно в профиле участника.</p>',
     (d) => send({ ...d, type: 'role' }),
     'Добавить роль',
   )
@@ -842,10 +867,8 @@ document.addEventListener('click', async (e) => {
         box(
           'YopsToJmehel',
           act('profile', 'Мой профиль', 'user-round') +
-            (admin()
-              ? act('invite', 'Пригласить друзей', 'user-plus') +
-                act('channel', 'Создать канал', 'plus', 'text')
-              : '') +
+            (canDo('invite')?act('invite','Пригласить друзей','user-plus'):'') +
+            act('channel',canDo('create')?'Создать канал':'Создать временный канал','plus','text') +
             (my().role === 'owner' ? act('ownerHub','Управление приложением','shield') + act('roles', 'Роли сервера', 'shield') : '') +
             act('prefs', 'Настройки', 'settings'),
         )

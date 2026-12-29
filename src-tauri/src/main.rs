@@ -14,6 +14,24 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings3;
 use windows_core::Interface;
 
+#[tauri::command]
+async fn save_photo(window:tauri::WebviewWindow, request:tauri::ipc::Request<'_>)->Result<String,String>{
+    use std::io::Write;
+    if window.label()!="main"{return Err("Нет доступа".into())}
+    let tauri::ipc::InvokeBody::Raw(data)=request.body() else{return Err("Нет изображения".into())};
+    if data.len()>12*1024*1024{return Err("Слишком большой файл".into())}
+    let ext=if data.starts_with(b"\x89PNG\r\n\x1a\n"){"png"}
+      else if data.starts_with(&[255,216,255]){"jpg"}
+      else if data.starts_with(b"GIF89a")||data.starts_with(b"GIF87a"){"gif"}
+      else if data.starts_with(b"RIFF")&&data.get(8..12)==Some(b"WEBP"){"webp"}
+      else{return Err("Неизвестный формат".into())};
+    let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
+    let name=format!("YTJ-{now}.{ext}");
+    let path=window.path().download_dir().map_err(|e|e.to_string())?.join(&name);
+    let mut file=std::fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|e|e.to_string())?;
+    file.write_all(data).map_err(|e|e.to_string())?;
+    Ok(name)
+}
 fn show(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
@@ -79,8 +97,8 @@ fn bind_keys(app:&tauri::AppHandle,micro:&str,head:&str)->Result<(),String>{
 }
 struct Hotkeys(std::sync::Mutex<(String,String)>);
 #[tauri::command]
-fn update_keys(app:tauri::AppHandle,micro:String,head:String,keys:tauri::State<Hotkeys>)->Result<(),String>{
-    let mut old=keys.0.lock().unwrap();
+async fn update_keys(app:tauri::AppHandle,micro:String,head:String,keys:tauri::State<'_, Hotkeys>)->Result<(),String>{
+    let mut old=keys.0.try_lock().map_err(|_|"Настройка клавиш занята".to_string())?;
     if micro==head||[&micro,&head].iter().any(|k|k.len()>36||(!k.contains("Ctrl+")&&!k.contains("Alt+"))){
         return Err("Нужны два разных сочетания с Ctrl или Alt".into())
     }
@@ -115,6 +133,7 @@ fn main() {
             tauri::async_runtime::spawn(async move {
                 let response = tauri::http::Response::builder()
                     .header("X-Content-Type-Options", "nosniff")
+                    .header("Access-Control-Allow-Origin","https://tauri.localhost")
                     .header("Cache-Control", "no-store");
                 let image = net.image(req.uri().path()).await;
                 responder.respond(match image {
@@ -148,6 +167,7 @@ fn main() {
                 .text("open", "Открыть YopsToJmehel")
                 .text("mic", "Включить / выключить микрофон")
                 .separator()
+                .text("recover", "Перезапустить интерфейс и выйти из звонка")
                 .text("quit", "Выйти")
                 .build()?;
             TrayIconBuilder::new()
@@ -159,6 +179,12 @@ fn main() {
                     "open" => show(app),
                     "mic" => {
                         let _ = app.emit("mute-toggle", ());
+                    }
+                    "recover" => {
+                        if let Some(window)=app.get_webview_window("main"){
+                            let _=window.reload();
+                            show(app);
+                        }
                     }
                     "quit" => app.exit(0),
                     _ => {}
@@ -178,7 +204,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            idle_seconds,update_keys,external_link,updates::stage_update,network::session_web,
+            save_photo,idle_seconds,update_keys,external_link,updates::stage_update,network::session_web,
             network::browser_fallback,
             integration::windows_integration,
             network::api,

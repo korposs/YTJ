@@ -134,10 +134,12 @@ document.addEventListener('contextmenu',e=>{
   const menu=document.createElement('div')
   menu.className='channelMenu'
   menu.popover='auto'
-  const manage=canManage83(c)
+  const manage=['rename','remove','access'].some(key=>canManage83(c,key))
   if(!manage&&c.type!=='text')return
   menu.innerHTML='<strong>'+esc(c.name)+'</strong>'+(c.type==='text'?act('notice83','Уведомления','volume-2',id):'')+
-    (manage?act('renameRoom','Переименовать','pencil',id)+act('room83','Доступ и параметры','lock',id)+act('removeRoom','Удалить канал','trash',id,'row red'):'')
+    (canManage83(c,'rename')?act('renameRoom','Переименовать','pencil',id):'')+
+    (canManage83(c,'access')?act('room83','Доступ и параметры','lock',id):'')+
+    (canManage83(c,'remove')?act('removeRoom','Удалить канал','trash',id,'row red'):'')
   document.body.append(menu)
   menu.addEventListener('toggle',event=>{if(event.newState==='closed')menu.remove()})
   menu.showPopover()
@@ -146,7 +148,7 @@ document.addEventListener('contextmenu',e=>{
 },true)
 function channelAction(action,id) {
   const c=channel(id)
-  if(!canManage83(c))return
+  if(!canManage83(c,action==='renameRoom'?'rename':'remove'))return
   if(action==='renameRoom')box('Название канала',field('Название','name',c.name,'required maxlength="28" autofocus'),({name})=>{
     if(!name.trim())return false
     send({type:'editChannel',id,action:'rename',name:name.trim()})
@@ -192,7 +194,7 @@ function renderPanel(data=panelData) {
       $('#hubUsers').innerHTML=members.filter(u=>u.name.toLowerCase().includes(q)).sort((a,b)=>Number(b.online)-Number(a.online)).map(u=>{
         const count=data.sessions.find(s=>s.who===u.id)?.n||0
         return '<div class="userRow">'+avatar(u,34,true)+'<div><b>'+esc(u.name)+'</b><small>'+esc(role(u).name)+' · сеансов '+count+(u.voice?' · '+esc(channel(u.voice)?.name):'')+'</small></div>'+
-          (count&&u.id!==me?act('endSessions','Завершить сеансы','',u.id,'danger'):'')+(data.records && u.id!==me?btn('removeAccount','trash','Удалить аккаунт',u.id,'red'):'')+'</div>'
+          (granular&&u.id!==me?btn('userRights','shield','Права участника',u.id):'')+(count&&u.id!==me?act('endSessions','Завершить сеансы','',u.id,'danger'):'')+(data.records && u.id!==me?btn('removeAccount','trash','Удалить аккаунт',u.id,'red'):'')+'</div>'
       }).join('')||'<p>Никого не нашли</p>'
       localPager($('#hubUsers'),'.userRow')
     }

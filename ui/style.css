@@ -1210,3 +1210,16 @@ input[type='checkbox'] {
 .changes {white-space:pre-wrap;overflow-wrap:anywhere}
 #updateStatus {font-size:14px;color:#d3afff}
 #updateStatus:empty {display:none}
+
+.xxlBadge{display:inline-block!important;background:#5846ad;color:white!important;padding:2px 6px;border-radius:6px;font:bold 10px sans-serif;vertical-align:middle;margin-left:5px}
+.xxlCard,#xxlMenu{background:#24213b;color:#f1eeff;border-radius:12px;padding:12px 16px;border-left:3px solid #aa91ff;max-width:440px;line-height:1.55;white-space:pre-line}
+.xxlCard button,#xxlMenu button{display:flex;align-items:center;gap:8px;padding:6px;color:inherit;text-align:left;border-radius:6px}
+.xxlCard button:hover,#xxlMenu button:hover{background:#ffffff15}
+.xxlCard button b{margin-left:auto;color:#cebfff}
+.xxlCard button[data-do]{width:100%}
+.xxlCard footer{margin-top:8px;color:#b1a7cf;font-size:13px}
+#xxlMenu{position:fixed;z-index:90;box-shadow:0 10px 24px #0005;max-height:40vh;overflow:auto}
+#xxlMenu button{width:100%}
+.xxlCard:has(button[data-do]){border-color:#f5bd65}
+.xxlCard:has(.xxlHistory){border-color:#52d6bf}
+.xxlCard .xxlHistory,.xxlCard button[id^=xxlDownload]{display:inline-flex;color:#93e8da;background:#ffffff0b;margin:10px 6px 0 0}
